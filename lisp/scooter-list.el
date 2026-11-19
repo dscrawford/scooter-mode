@@ -734,7 +734,9 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
 
 (defun scooter-list--follow (buf server)
   "Follow SERVER's change stream for BUF, reconnecting while BUF lives."
-  (when (buffer-live-p buf)
+  (when (and (buffer-live-p buf)
+             ;; The API-key endpoint serves no change stream; `g' refreshes.
+             (not (scooter-server-api-key-p server)))
     (let ((proc (ignore-errors
                   ;; Quietly: not being signed in is no reason for a
                   ;; background stream to open the sign-in page.

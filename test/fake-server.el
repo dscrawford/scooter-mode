@@ -3,6 +3,7 @@
 ;; Run with emacs --batch -l fake-server.el; prints its port, then serves:
 ;; /whoami: JSON when the cookie is "good", else a 302 to the login page.
 ;; /forbidden: Scooter's own JSON 403.
+;; /webhooks/agent-api/v1/whoami: JSON for the key sct_good, else a 401.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
 ;; /conversations: two conversations, and POST adds an empty one; c1's
@@ -158,6 +159,10 @@
       (fake--reply conn "204 No Content" "application/json" ""))
      ((string-match-p "\\`GET /contrib-api/kanban/boards " head)
       (fake--ok conn '((boards . [((folder . "b1") (stages . [((id . "s1") (name . "Doing"))]))]))))
+     ((string-match-p "\\`GET /webhooks/agent-api/v1/whoami " head)
+      (if (string-match-p "^Authorization: Bearer sct_good\r$" head)
+          (fake--ok conn '((id . "me")))
+        (fake--reply conn "401 Unauthorized" "application/json" "{\"detail\":\"invalid API key\"}")))
      ((string-match-p "\\`[A-Z]+ /forbidden" head)
       (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
      ((string-match-p "^Cookie: [^=\r\n]+=admin\r" head)
