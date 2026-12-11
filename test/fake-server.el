@@ -5,9 +5,8 @@
 ;; /forbidden: Scooter's own JSON 403.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
-;; /conversations: two conversations, c1 linked to PR #12, open on the first
-;; read and merged after; /conversations/events: one upsert, as the PR's
-;; state change sends.
+;; /conversations: two; c1's PR #12 is open, then merged on later reads.
+;; /conversations/events: one upsert.
 
 (defvar fake--list-reads 0 "How many times /conversations was read.")
 

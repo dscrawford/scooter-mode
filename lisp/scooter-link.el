@@ -5,12 +5,8 @@
 
 ;;; Commentary:
 
-;; A forge's webhooks record a linked PR or MR's state on its link: open,
-;; draft, merged or closed.  The web UI draws it as a git icon in GitHub's
-;; colours; here a link label takes the same colour and a tooltip naming
-;; the state, after a nerd-icons git icon when that package is installed
-;; and `scooter-link-icons' is on.  A link with no known state is drawn
-;; as before.
+;; A linked PR or MR's state (open, draft, merged, closed), drawn in the
+;; web UI's colours, after a nerd-icons git icon when installed.
 
 ;;; Code:
 
