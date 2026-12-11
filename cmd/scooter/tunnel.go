@@ -131,7 +131,11 @@ func connectService(ctx context.Context, c *client, base string, o tunnelOptions
 			if err == nil || !isTransientDial(err) {
 				return ws, err
 			}
-			last = err
+			// A dial the deadline cut short says less than the attempt before it.
+			// The dialer can hit the deadline before ctx.Err() reports it.
+			if deadline, _ := ctx.Deadline(); time.Now().Before(deadline) || last == nil {
+				last = err
+			}
 		default:
 			if msg := map[string]string{"sandbox": "waking the sandbox", "service": "starting ssh"}[st.Phase]; msg != "" && msg != said {
 				o.log(msg + "...")
