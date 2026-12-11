@@ -18,6 +18,9 @@
 ;;   PKCE with a loopback redirect, sent as a bearer token.  oauth2-proxy
 ;;   must run with --skip-jwt-bearer-tokens.  The refresh token is kept in
 ;;   auth-source.
+;; - `api-key': a key from Settings -> API keys, sent as a bearer token
+;;   to `scooter-server-api-key-path', so no auth proxy is involved.
+;;   Pasted once and saved in auth-source.
 
 ;;; Code:
 
@@ -35,6 +38,7 @@
   :group 'scooter)
 
 (declare-function secrets-search-items "secrets")
+(autoload 'scooter-api-keys-mint "scooter-api-keys")
 (declare-function secrets-delete-item "secrets")
 
 (defvar scooter-auth--cache (make-hash-table :test #'eq)
@@ -62,6 +66,7 @@ RETRY non-nil means the last headers hit the auth wall."
     (`(nil) nil)
     (`(cookie . ,_) `(("Cookie" . ,(concat (scooter-auth--cookie-name server) "="
                                            (scooter-auth--cookie server)))))
+    (`(api-key . ,_) `(("Authorization" . ,(concat "Bearer " (scooter-auth--api-key server)))))
     (`(oidc . ,opts) `(("Authorization" . ,(concat "Bearer " (scooter-auth--id-token server opts)))))
     (other (user-error "Scooter[%s]: unknown :auth %S" server other))))
 
@@ -79,9 +84,10 @@ shortly instead of opening a second prompt or failing its request."
       (scooter-auth-busy "null"))))
 
 (defun scooter-auth-forget (server)
-  "Drop SERVER's cached ID token and cookie; the next request logs in again."
+  "Drop SERVER's cached credentials; the next request logs in again."
   (interactive (list (scooter-current-server t)))
-  (scooter-auth--put server :id-token nil :cookie nil :cookie-refused t))
+  (scooter-auth--put server :id-token nil :cookie nil :cookie-refused t
+                     :api-key nil :api-key-refused t))
 
 (defun scooter-auth--get (server key)
   "Return SERVER's cached auth KEY."
@@ -129,10 +135,17 @@ signals `scooter-auth-busy' rather than open a second prompt;
   (unwind-protect (funcall sign-in server)
     (scooter-auth--put server :signing-in nil)))
 
+(defun scooter-auth--no-cookie-for-keys (server)
+  "Refuse to keep a session cookie for SERVER when it signs in with a key."
+  (when (scooter-server-api-key-p server)
+    (user-error "Scooter[%s]: this server signs in with an API key; `scooter-auth-login' sets or mints one"
+                server)))
+
 ;;;###autoload
 (defun scooter-auth-set-cookie (server &optional cookie)
   "Set SERVER's oauth2-proxy session COOKIE, opening the login page to get one."
   (interactive (list (scooter-current-server t)))
+  (scooter-auth--no-cookie-for-keys server)
   (let ((name (scooter-auth--cookie-name server)))
     (unless cookie
       (when (y-or-n-p (format "Scooter[%s]: open the login page in a browser? " server))
@@ -528,6 +541,11 @@ instead of opening the sign-in page again: one wait per command."
   "Return a signed-in cookie from SERVER's browsers, signing in there if needed.
 Never asks to paste the cookie: when the browsers' cookies can't be read
 it signals an error saying why."
+  (scooter-auth-set-cookie server (scooter-auth--browser-session server)))
+
+(defun scooter-auth--browser-session (server)
+  "Return a signed-in cookie from SERVER's browsers without keeping it.
+Signs in there if needed, as `scooter-auth--browser-sign-in' does."
   (unless (sqlite-available-p)
     (user-error "Scooter[%s]: this Emacs has no sqlite support, so it can't read a browser's cookies"
                 server))
@@ -578,7 +596,7 @@ it signals an error saying why."
           (quit (scooter-auth--note-failure server "sign-in cancelled")
                 (signal 'quit nil))))
       (message "Scooter[%s]: signed in" server)
-      (scooter-auth-set-cookie server found))))
+      found)))
 
 (defun scooter-auth--browser-program (browser)
   "Return the program (or list of candidates) that opens BROWSER."
@@ -604,8 +622,36 @@ the program isn't around, whatever `browse-url' picks."
 Reuses the browser's session when it has a live one; otherwise opens
 the sign-in page there and waits for it to finish."
   (interactive (list (scooter-current-server t)))
+  (scooter-auth--no-cookie-for-keys server)
   (scooter-auth--put server :sign-in-failed nil)
   (scooter-auth--signing-in server #'scooter-auth--browser-sign-in))
+
+;;;; API key
+
+(defun scooter-auth--api-key (server)
+  "Return SERVER's API key, asking when there is none."
+  (or (scooter-auth--get server :api-key)
+      ;; Once refused, a stored key is revoked or expired until replaced.
+      (when-let* (((not (scooter-auth--get server :api-key-refused)))
+                  (stored (scooter-auth--secret (scooter-server-host server) "scooter-api-key")))
+        (scooter-auth--put server :api-key stored)
+        stored)
+      (scooter-auth-set-api-key server)))
+
+;;;###autoload
+(defun scooter-auth-set-api-key (server &optional key)
+  "Set SERVER's API KEY, opening Settings -> API keys to make one."
+  (interactive (list (scooter-current-server t)))
+  (unless key
+    (when (y-or-n-p (format "Scooter[%s]: open Settings -> API keys in a browser? " server))
+      (browse-url (scooter-server-url server "/settings/apikeys")))
+    (setq key (read-passwd (format "Scooter[%s] API key: " server))))
+  (setq key (string-trim key))
+  (unless (string-prefix-p "sct_" key)
+    (user-error "Scooter[%s]: an API key starts with sct_" server))
+  (scooter-auth--put server :api-key key :api-key-refused nil)
+  (scooter-auth--save-secret (scooter-server-host server) "scooter-api-key" key)
+  key)
 
 ;;;; auth-source
 
@@ -745,8 +791,21 @@ the sign-in page there and waits for it to finish."
 
 ;;;###autoload
 (defun scooter-auth-login (server)
-  "Log in to SERVER's IdP in a browser; return the ID token."
+  "Log in to SERVER's IdP in a browser; return the ID token.
+On an `api-key' server, set its key instead: paste one, or mint one
+with a browser session that is used once and not kept."
   (interactive (list (scooter-current-server t)))
+  (if (scooter-server-api-key-p server)
+      (pcase (car (read-multiple-choice
+                   (format "Scooter[%s] API key" server)
+                   '((?m "mint" "make a key now, signed in with a browser session")
+                     (?p "paste" "paste a key from Settings -> API keys"))))
+        (?m (scooter-api-keys-mint server))
+        (?p (scooter-auth-set-api-key server)))
+    (scooter-auth--oidc-login server)))
+
+(defun scooter-auth--oidc-login (server)
+  "Log in to SERVER's IdP in a browser; return the ID token."
   (let* ((opts (cdr (scooter-auth--backend server)))
          (doc (scooter-auth--discovery (plist-get opts :issuer)))
          (verifier (scooter-auth--random 48))

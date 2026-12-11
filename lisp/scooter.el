@@ -31,6 +31,7 @@
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
 (autoload 'scooter-kanban "scooter-kanban" nil t)
+(autoload 'scooter-api-keys "scooter-api-keys" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 
 (declare-function agent-shell-start "agent-shell")
@@ -148,6 +149,7 @@
     ("L" "Log in" scooter-auth-login)
     ("B" "Browser sign-in" scooter-auth-browser-login)
     ("C" "Set cookie" scooter-auth-set-cookie)
+    ("A" "API keys" scooter-api-keys)
     ("F" "Forget credentials" scooter-auth-forget)]])
 
 ;;;###autoload
@@ -165,7 +167,8 @@
   "p" #'scooter-new-from-project
   "b" #'scooter-sandbox
   "w" #'scooter-web-services
-  "k" #'scooter-links)
+  "k" #'scooter-links
+  "A" #'scooter-api-keys)
 
 (provide 'scooter)
 ;;; scooter.el ends here

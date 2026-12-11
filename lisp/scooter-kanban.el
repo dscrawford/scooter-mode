@@ -280,9 +280,11 @@ server has no such route.")
     (error (error-message-string err))))
 
 (defun scooter-kanban--fetch-user (server)
-  "Return SERVER's personal skills and hooks as a plist."
-  (list :skills (scooter-kanban--user-get server "/user-skills")
-        :hooks (scooter-kanban--user-get server "/user-hooks")))
+  "Return SERVER's personal skills and hooks as a plist.
+Nothing for an API-key server: its board line already says why."
+  (unless (scooter-server-api-key-p server)
+    (list :skills (scooter-kanban--user-get server "/user-skills")
+          :hooks (scooter-kanban--user-get server "/user-hooks"))))
 
 (defun scooter-kanban-user-skills (server)
   "Return SERVER's personal skills as the kanban buffer last read them."
@@ -858,8 +860,9 @@ CONVERSATION is (SERVER ID) to go to instead."
 
 (defun scooter-kanban--follow (buf server)
   "Follow SERVER's change stream for BUF, reconnecting while BUF lives.
-Quietly: not being signed in means trying again later, not a sign-in."
-  (when (buffer-live-p buf)
+Quietly: not being signed in means trying again later, not a sign-in.
+An API key gets no change stream, so its boards are never followed."
+  (when (and (buffer-live-p buf) (not (scooter-server-api-key-p server)))
     (let ((proc (ignore-errors
                   (let ((scooter-auth-quiet t))
                     (scooter-http-stream server "/conversations/events"
@@ -1315,6 +1318,7 @@ In a Scooter shell, file its conversation; elsewhere pick one."
   (interactive (or (scooter-agent-shell-conversation)
                    (let ((server (scooter-current-server current-prefix-arg)))
                      (list server (scooter-read-conversation server)))))
+  (scooter-server-require-session server "The kanban board")
   (let* ((board (scooter-kanban--read-board server))
          (card (seq-find (lambda (c) (equal (scooter-kanban-card-id c) id)) (plist-get board :cards)))
          (stage (scooter-kanban-read-stage board "Stage: ")))

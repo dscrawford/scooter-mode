@@ -14,6 +14,7 @@
 
 (require 'cl-lib)
 (require 'map)
+(require 'seq)
 (require 'browse-url)
 (require 'url-util)
 (require 'url-expand)
@@ -70,6 +71,10 @@ with ASK or anywhere else, one read from a server."
                     (if (equal .visibility "private") "make shared" "make private")
                     "browse" "files"))))
 
+(defconst scooter-conversation-api-key-actions
+  '("suspend" "rename" "star" "unstar" "browse" "files")
+  "The sandbox actions an API key may take.")
+
 (defun scooter-conversation--busy-p (conv)
   "Non-nil when CONV has a run going."
   (alist-get 'runStartedAt conv))
@@ -116,15 +121,19 @@ with ASK or anywhere else, one read from a server."
 In a Scooter shell or `scooter-list', act on that conversation; with a
 prefix argument, pick one."
   (interactive (scooter-conversation-target current-prefix-arg))
-  (let* ((conv (scooter-request server "GET" (scooter-conversation--path id)))
-         (resources (scooter-conversation--get server id "/resources"))
-         (ready (scooter-conversation--get server id "/ready"))
-         (sizes (condition-case nil (scooter-request server "GET" "/sandbox-sizes")
-                  (scooter-http-error nil))))
+  (let* ((key (scooter-server-api-key-p server))
+         (conv (scooter-request server "GET" (scooter-conversation--path id)))
+         (resources (and (not key) (scooter-conversation--get server id "/resources")))
+         (ready (and (not key) (scooter-conversation--get server id "/ready")))
+         (sizes (and (not key)
+                     (condition-case nil (scooter-request server "GET" "/sandbox-sizes")
+                       (scooter-http-error nil))))
+         (actions (scooter-conversation--actions conv sizes)))
     (scooter-conversation--run
      server id
      (completing-read (concat (scooter-conversation--describe conv resources ready) " > ")
-                      (scooter-conversation--actions conv sizes) nil t)
+                      (if key (seq-intersection actions scooter-conversation-api-key-actions) actions)
+                      nil t)
      conv sizes)))
 
 ;;;; Web services

@@ -88,10 +88,18 @@ HEADERS is an alist.  BODY is a string sent with CONTENT-TYPE."
     (json-parse-string text :object-type 'alist :array-type 'list
                        :null-object nil :false-object :false)))
 
+(defun scooter-http--detail (text)
+  "Return the `detail' of Scooter's JSON error TEXT, or nil."
+  (let ((reply (ignore-errors (scooter-http-parse text))))
+    (and (consp reply) (stringp (alist-get 'detail reply)) (alist-get 'detail reply))))
+
 (defun scooter-request (server method path &optional body)
   "Send METHOD PATH to SERVER with BODY (encoded as JSON); return the reply.
-Reloads auth once on an auth wall, then signals `scooter-auth-wall'."
-  (let ((url (scooter-server-url server path))
+Reloads auth once on an auth wall, then signals `scooter-auth-wall'.
+On an API-key server, a path the key can't call is a `user-error',
+raised without sending anything."
+  (scooter-server-check-route server method path)
+  (let ((url (scooter-server-api-url server path))
         (payload (and body (json-encode body)))
         (retry nil)
         result)
@@ -101,10 +109,19 @@ Reloads auth once on an auth wall, then signals `scooter-auth-wall'."
                                       :headers (scooter-auth-headers server retry)
                                       :body payload)))
         (cond
+         ;; A key is refused with a 401; a sign-in page means the proxy
+         ;; stands in front of /webhooks, and a new key won't get past it.
+         ((and (scooter-server-api-key-p server) (/= status 401)
+               (scooter-http-auth-wall-p status ctype))
+          (user-error "Scooter[%s]: %s answered with a sign-in page; set :webhooks-url to the host serving /webhooks"
+                      server (scooter-server-api-url server)))
          ((scooter-http-auth-wall-p status ctype)
           (if retry
               (signal 'scooter-auth-wall (list (format "Scooter[%s]: login required" server)))
             (setq retry t)))
+         ((and (= status 403) (scooter-server-api-key-p server)
+               (scooter-http--detail text))
+          (user-error "Scooter[%s]: %s" server (scooter-http--detail text)))
          ((/= (/ status 100) 2)
           (signal 'scooter-http-error
                   (list (format "%s %s: %d %s" method path status
@@ -115,6 +132,7 @@ Reloads auth once on an auth wall, then signals `scooter-auth-wall'."
 (defun scooter-http-stream (server path on-frame)
   "Follow SERVER's SSE stream at PATH, calling ON-FRAME with each parsed frame.
 Returns the curl process.  The caller restarts it from the sentinel."
+  (scooter-server-check-route server "GET" path)
   (let* ((hfile (scooter-http--headers-file (scooter-auth-headers server)))
          (pending "")
          (proc (make-process
@@ -125,7 +143,7 @@ Returns the curl process.  The caller restarts it from the sentinel."
                 :noquery t
                 :command (list scooter-curl-program "-sS" "-N" "--fail"
                                "-H" (concat "@" hfile)
-                               (scooter-server-url server path))
+                               (scooter-server-api-url server path))
                 :filter
                 (lambda (_proc chunk)
                   (setq pending (concat pending chunk))

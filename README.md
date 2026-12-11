@@ -20,7 +20,7 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
 (keymap-global-set "C-c s" scooter-command-map)
 
 (setq scooter-servers
-      '((home :url "https://scooter.example.org" :auth cookie)
+      '((home :url "https://scooter.example.org" :auth api-key)
         (work :url "https://scooter.corp.example"
               :auth (oidc :issuer "https://oauth.id.jumpcloud.com/"
                           :client-id "scooter-emacs"))))
@@ -51,7 +51,13 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
 - `C-c s c`, `C-c s r`, `C-c s p` start a conversation from a prompt, the
   region, or the current project; `C-c s R` sends the region to an existing
   one.
-- Auth: `cookie` asks for the `_oauth2_proxy` cookie (or reads it from
+- Auth: `api-key` asks for a key from Scooter's Settings → API keys (or reads
+  it from auth-source, host = the server, user = `scooter-api-key`) and saves
+  it like a cookie. It needs no auth proxy and lasts until the key expires,
+  but reaches only your own conversations, answers questions but not
+  approvals, and has no live list updates (`g` refreshes) or Tramp. See
+  [API keys](#api-keys).
+  `cookie` asks for the `_oauth2_proxy` cookie (or reads it from
   auth-source, host = the server, user = `_oauth2_proxy`) and saves it to
   your first `auth-sources` entry, replacing the old one. If oauth2-proxy
   runs with `--cookie-name`, give it: `(cookie :cookie-name
@@ -116,6 +122,33 @@ demand.
   with `C-g` isn't repeated until your next command, so one `scooter-kanban`
   waits once, not once per request it makes; background work (change
   streams, timed refreshes) never opens the sign-in page at all.
+
+### API keys
+
+A key reaches a smaller API than a browser session: list, open, chat,
+star, retitle, stop, suspend and file conversations into folders. On an
+`api-key` server, everything else (the kanban board, personal skills and
+hooks, web services, links, sandbox size/restart/compact/visibility, Tramp,
+live updates) stops at once with "*Feature*: needs cookie or OIDC
+sign-in, not an API key", without sending the request; `C-c s b` offers
+only the actions a key may take. Where `/webhooks` has its own host, name
+it with `:webhooks-url`:
+
+```elisp
+(home-key :url "https://scooter.example.org"
+          :webhooks-url "https://scooter-hooks.example.org"
+          :auth (api-key :browser firefox))
+```
+
+`C-c s A` (`scooter-api-keys`, also under Servers in `C-c s s`) lists your
+keys on a cookie or OIDC server: name, access, created, expires, last used.
+`c` makes one and shows its secret once (`w` copies it), offering to save
+it to auth-source for that host, where `api-key` servers read it; `D`
+revokes the key at point; `g` refreshes. Scooter manages keys only for a
+browser session, so on an `api-key` server `scooter-auth-login` (`C-c s s
+L`) instead pastes a key or mints one: it borrows a session from the
+browser `:browser` names (or a pasted cookie) for that one request, then
+saves and uses the new key and forgets the session.
 
 ### Kanban boards
 
