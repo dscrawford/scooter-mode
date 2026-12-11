@@ -4,7 +4,6 @@
 ;; /whoami: JSON when the cookie is "good", else a 302 to the login page.
 ;; /forbidden: Scooter's own JSON 403.
 ;; /webhooks/agent-api/v1/whoami: JSON for the key sct_good, else a 401.
-
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
 ;; /conversations: two conversations; /conversations/events: an empty stream.

@@ -235,9 +235,6 @@
       (let ((err (should-error (scooter-request 'home "POST" "/forbidden") :type 'scooter-http-error)))
         (should (string-match-p "not your conversation" (format "%s" err)))))))
 
-
-
-
 (ert-deftest scooter-test-agent-shell-config-runs-the-bridge ()
   (let ((scooter-servers '((home :url "https://s.example")))
         (scooter-acp-command '("scooter" "acp")))
