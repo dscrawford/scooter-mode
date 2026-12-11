@@ -281,6 +281,7 @@ server has no such route.")
 
 (defun scooter-kanban--fetch-user (server)
   "Return SERVER's personal skills and hooks as a plist."
+  (scooter-whoami server t)
   (list :skills (scooter-kanban--user-get server "/user-skills")
         :hooks (scooter-kanban--user-get server "/user-hooks")))
 
@@ -630,6 +631,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
           (magit-insert-heading
             (propertize (format "%s" server) 'font-lock-face 'scooter-list-server)
             (propertize (format "  %s" (scooter-server-url server)) 'font-lock-face 'scooter-list-dim)
+            (propertize (scooter-whoami-label server) 'font-lock-face 'scooter-list-dim)
             (propertize (if (stringp boards) "" (format "  %d board%s" (length boards)
                                                         (if (= (length boards) 1) "" "s")))
                         'font-lock-face 'scooter-list-dim))

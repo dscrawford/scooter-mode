@@ -218,6 +218,29 @@ to conversations started afterwards.
 The buffer follows `/conversations/events`, and redraws when a change
 arrives while it is in view (or as soon as it comes back into view).
 
+### Roles and the Admin Area
+
+`scooter-list` and `scooter-kanban` name you and your roles after each
+server's URL, from the server's `/whoami`. If you are in a server's
+`admin` role, `C-c s s` gets an Admin group, and `C-c s A`
+(`scooter-admin`) lists that server's roles, as the web UI's Admin Area
+does:
+
+```
+home  https://scooter.example.org  root@x.com · admin, reviewers
+  admin  1 member
+    Sees the Admin Area.
+    root@x.com                           locked, from config
+  reviewers  1 member
+    alice@x.com                          added by u1 · 2025-12-06
+```
+
+`a` adds an email or `user:ID` to the role at point, offering the
+server's known users; `k` removes the member at point. Members set in
+`scooter.roles` are locked and can only change in the server's config. `b` opens
+the Admin Area in the browser, and `g` refreshes. A server that isn't
+yours to administer says so instead of listing roles.
+
 ### Sandbox files over Tramp
 
 `C-c s f` (`scooter-find-file`) opens a file in a conversation's sandbox:

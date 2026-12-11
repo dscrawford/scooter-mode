@@ -32,6 +32,7 @@
 (declare-function scooter-links "scooter-conversation")
 (autoload 'scooter-kanban "scooter-kanban" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
+(autoload 'scooter-admin "scooter-admin" nil t)
 
 (declare-function agent-shell-start "agent-shell")
 
@@ -125,6 +126,17 @@
   (interactive (list (scooter-current-server current-prefix-arg) (read-string "Task: ")))
   (scooter-new server (concat (scooter-project-context (scooter-project-root)) "\n\n" text)))
 
+(defun scooter-admin-available-p ()
+  "Non-nil when you are an admin on some server, as far as is known.
+With nothing cached, asks the current server once, never signing in."
+  (or (seq-some #'scooter-admin-p (scooter-server-names))
+      (when-let* ((server (or scooter--server scooter-default-server
+                              (and (= (length scooter-servers) 1) (caar scooter-servers))))
+                  ((not (scooter-server-get server :self))))
+        (let ((scooter-auth-quiet t)
+              (scooter-http-timeout 5))
+          (scooter-admin-p server t)))))
+
 ;;;###autoload (autoload 'scooter-dispatch "scooter" nil t)
 (transient-define-prefix scooter-dispatch ()
   "Scooter commands."
@@ -148,7 +160,10 @@
     ("L" "Log in" scooter-auth-login)
     ("B" "Browser sign-in" scooter-auth-browser-login)
     ("C" "Set cookie" scooter-auth-set-cookie)
-    ("F" "Forget credentials" scooter-auth-forget)]])
+    ("F" "Forget credentials" scooter-auth-forget)]
+   ["Admin"
+    :if scooter-admin-available-p
+    ("A" "Roles and members" scooter-admin)]])
 
 ;;;###autoload
 (defvar-keymap scooter-command-map
@@ -165,7 +180,8 @@
   "p" #'scooter-new-from-project
   "b" #'scooter-sandbox
   "w" #'scooter-web-services
-  "k" #'scooter-links)
+  "k" #'scooter-links
+  "A" #'scooter-admin)
 
 (provide 'scooter)
 ;;; scooter.el ends here
