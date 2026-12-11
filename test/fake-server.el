@@ -11,10 +11,14 @@
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
 ;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
 ;; stage Doing, kept in memory as the web UI's routes change them.
+;; Cookie "admin" is an admin and "member" is not: /whoami names their
+;; roles, and /roles, /users and the role member routes answer the admin
+;; (adding and removing members for real) and 403 the member.
 
 (require 'cl-lib)
 (require 'json)
 (require 'seq)
+(require 'url-util)
 
 (defvar fake--convs
   (list '((id . "c1") (title . "Fix login") (model . "m1") (starred . t) (runStartedAt . 1) (lastActivityAt . 1)
@@ -38,6 +42,45 @@
 (defun fake--json (value)
   "Encode VALUE, an alist or list, as JSON."
   (let ((json-encoding-pretty-print nil)) (json-encode value)))
+
+(defvar fake--added '(("reviewers" "alice@x.com" "u1" 1765000000000))
+  "Role members added at run time, as (ROLE MEMBER ADDED-BY ADDED-AT).")
+
+(defun fake--added-to (role)
+  "ROLE's added members as /roles shows them."
+  (vconcat (mapcar (lambda (row) `((member . ,(nth 1 row)) (addedBy . ,(nth 2 row)) (addedAt . ,(nth 3 row))))
+                   (seq-filter (lambda (row) (equal (car row) role)) fake--added))))
+
+(defun fake--roles ()
+  "The /roles reply."
+  `((configurable . t)
+    (roles . [((name . "admin") (description . "Sees the Admin Area.")
+               (locked . ["root@x.com"])
+               (added . ,(fake--added-to "admin")))
+              ((name . "reviewers") (description . "")
+               (locked . [])
+               (added . ,(fake--added-to "reviewers")))])
+    (stale . [((role . "gone") (member . "old@x.com") (addedBy . "u1") (addedAt . 1))])))
+
+(defun fake--roles-route (conn head json)
+  "Answer the admin's role request HEAD, its body JSON, on CONN."
+  (cond
+   ((string-match-p "\\`GET /roles " head)
+    (fake--ok conn (fake--roles)))
+   ((string-match-p "\\`GET /users" head)
+    (fake--ok conn '((configured . t) (users . [((id . "u3") (email . "bob@x.com")) ((id . "u4"))]))))
+   ((string-match "\\`POST /roles/\\([^/ ]+\\)/members " head)
+    (let ((role (url-unhex-string (match-string 1 head)))
+          (member (alist-get 'member json)))
+      (push (list role member "u1" 1765000000000) fake--added)
+      (fake--reply conn "201 Created" "application/json" (fake--json `((role . ,role) (member . ,member))))))
+   ((string-match "\\`DELETE /roles/\\([^/ ]+\\)/members/\\([^/ ]+\\) " head)
+    (let ((row (list (url-unhex-string (match-string 1 head)) (url-unhex-string (match-string 2 head)))))
+      (if (not (seq-find (lambda (r) (equal (seq-take r 2) row)) fake--added))
+          (fake--reply conn "404 Not Found" "application/json" "{\"error\":\"no such member\"}")
+        (setq fake--added (seq-remove (lambda (r) (equal (seq-take r 2) row)) fake--added))
+        (fake--reply conn "204 No Content" "application/json" ""))))
+   (t (fake--reply conn "404 Not Found" "application/json" "{\"error\":\"not found\"}"))))
 
 (defun fake--reply (conn status ctype body)
   (process-send-string
@@ -117,6 +160,14 @@
       (fake--ok conn '((boards . [((folder . "b1") (stages . [((id . "s1") (name . "Doing"))]))]))))
      ((string-match-p "\\`[A-Z]+ /forbidden" head)
       (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
+     ((string-match-p "^Cookie: [^=\r\n]+=admin\r" head)
+      (if (string-match-p "\\`GET /whoami " head)
+          (fake--ok conn '((id . "u1") (email . "root@x.com") (anonymous . :json-false) (roles . ["admin" "reviewers"])))
+        (fake--roles-route conn head json)))
+     ((string-match-p "^Cookie: [^=\r\n]+=member\r" head)
+      (if (string-match-p "\\`GET /whoami " head)
+          (fake--ok conn '((id . "u2") (email . "dev@x.com") (anonymous . :json-false) (roles . ["reviewers"])))
+        (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"admins only\"}")))
      ((string-match-p "\\`GET /oauth2/auth " head)
       (fake--reply conn (if (string-match-p "^Cookie: [^=\r\n]+=good\r" head)
                             "202 Accepted" "401 Unauthorized")
