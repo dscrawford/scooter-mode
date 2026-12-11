@@ -7,7 +7,7 @@
 (require 'bytecomp)
 (require 'loaddefs-gen)
 
-(defconst check-deps-optional "\\`\\(agent-shell\\|acp\\|evil\\|projectile\\)-"
+(defconst check-deps-optional "\\`\\(agent-shell\\|acp\\|evil\\|nerd-icons\\|projectile\\)-"
   "Functions from packages scooter uses only when they're installed.")
 
 (let ((defs (expand-file-name "scooter-autoloads.el" (make-temp-file "scooter-loaddefs" t))))

@@ -38,6 +38,7 @@
 (require 'scooter-server)
 (require 'scooter-http)
 (require 'scooter-list)
+(require 'scooter-link)
 (require 'scooter-agent-shell)
 (require 'scooter)
 
@@ -424,6 +425,39 @@ is happening inside it."
                        '(awaiting running failed)))))
     (and icons (string-join icons " "))))
 
+(defun scooter-kanban--merged-not-done (board cards)
+  "Return a mark for CARDS on BOARD with a merged PR, short of the last stage.
+Nil when there are none; the count and the stage are in the tooltip."
+  (let* ((stages (plist-get board :stages))
+         (last (alist-get 'id (car (last stages))))
+         (n (seq-count (lambda (card)
+                         (and (not (equal (plist-get card :stage) last))
+                              (seq-some (lambda (l) (equal (scooter-link-state l) "merged"))
+                                        (scooter-list--links (plist-get card :conv)))))
+                       cards)))
+    (when (> n 0)
+      (let ((tip (format "%d card%s with a merged PR, not in %s" n (if (= n 1) "" "s")
+                         (scooter-kanban-stage-name board last))))
+        (propertize (or (scooter-link-icon "merged") "merged")
+                    'font-lock-face 'scooter-link-merged 'help-echo tip)))))
+
+(defun scooter-kanban--roll-up (board cards)
+  "Return what CARDS on BOARD roll up to in a heading, or nil."
+  (when-let* ((marks (delq nil (list (scooter-kanban--activity cards)
+                                     (scooter-kanban--merged-not-done board cards)))))
+    (string-join marks " ")))
+
+(defun scooter-kanban--card-links (conv)
+  "Return CONV's PRs and MRs, each in its state's colour, or nil."
+  (let ((seen nil) (out nil))
+    (dolist (link (scooter-list--links conv))
+      (when-let* (((scooter-link-review-p link))
+                  (label (scooter-list--link-label link))
+                  ((not (member label seen))))
+        (push label seen)
+        (push (scooter-link-decorate link label 'scooter-list-link) out)))
+    (and out (string-join (nreverse out) " "))))
+
 (defun scooter-kanban--heading (board card)
   "Return CARD's heading lines on BOARD."
   (let* ((conv (plist-get card :conv))
@@ -439,6 +473,7 @@ is happening inside it."
          (second (string-join
                   (delq nil (list (and note (not (string-empty-p note))
                                        (propertize note 'font-lock-face 'scooter-kanban-note))
+                                  (scooter-kanban--card-links conv)
                                   (propertize (scooter-kanban--updated card) 'font-lock-face 'scooter-list-dim)
                                   (and waiting
                                        (propertize (format "Blocked by %d" (length waiting))
@@ -497,7 +532,10 @@ is happening inside it."
       (magit-insert-heading
         (concat "  " (propertize (alist-get 'label stage) 'font-lock-face 'scooter-kanban-stage)
                 (propertize (format " (%d)" (length lane)) 'font-lock-face 'scooter-list-dim)
-                (if-let* ((activity (scooter-kanban--activity lane))) (concat " " activity) "")))
+                (if-let* ((marks (if last (scooter-kanban--activity lane)
+                                   (scooter-kanban--roll-up board lane))))
+                    (concat " " marks)
+                  "")))
       (dolist (card shown) (scooter-kanban--insert-card board card))
       (when (< (length shown) (length lane))
         (magit-insert-section (scooter-kanban-more-section id)
@@ -532,7 +570,7 @@ is happening inside it."
         (propertize (format "  %d card%s" (length (plist-get board :cards))
                             (if (= (length (plist-get board :cards)) 1) "" "s"))
                     'font-lock-face 'scooter-list-dim)
-        (if-let* ((activity (scooter-kanban--activity (plist-get board :cards)))) (concat "  " activity) ""))
+        (if-let* ((marks (scooter-kanban--roll-up board (plist-get board :cards)))) (concat "  " marks) ""))
       (cl-loop for (stage . more) on stages
                do (scooter-kanban--insert-stage board stage (null more)))
       (scooter-kanban--insert-settings board)
@@ -699,6 +737,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "l" #'scooter-links
   "C-c C-b" #'scooter-sandbox
   "g" #'scooter-kanban-refresh
+  "I" #'scooter-toggle-link-icons
   "?" #'scooter-kanban-dispatch)
 
 (define-derived-mode scooter-kanban-mode magit-section-mode "Scooter Kanban"
@@ -746,6 +785,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("R" "Rename board" scooter-kanban-rename-board)
     ("D" "Delete board" scooter-kanban-delete-board)
     ("g" "Refresh" scooter-kanban-refresh)
+    ("I" "PR icons on/off" scooter-toggle-link-icons)
     ("S" "More Scooter commands" scooter-dispatch)]
    ["Skills and hooks"
     ("i" "New personal skill" scooter-kanban-new-user-skill)
