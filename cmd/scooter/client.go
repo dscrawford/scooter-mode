@@ -35,9 +35,10 @@ var (
 type headerSource struct {
 	command  string
 	file     string
-	bearer   string // a token file, reread on reload since it may rotate
-	spec     string // a command printing a tunnelSpec; its headers
-	specFile string // a file holding a tunnelSpec, as Tramp writes before each connect
+	bearer   string                                                           // a token file, reread on reload since it may rotate
+	spec     string                                                           // a command printing a tunnelSpec; its headers
+	specFile string                                                           // a file holding a tunnelSpec, as Tramp writes before each connect
+	fn       func(ctx context.Context, retry bool) (map[string]string, error) // a stored login
 }
 
 // runJSONCommand runs a shell command and returns its JSON output.
@@ -83,6 +84,8 @@ func (h headerSource) load(ctx context.Context, retry bool) (map[string]string, 
 	var out []byte
 	var err error
 	switch {
+	case h.fn != nil:
+		return h.fn(ctx, retry)
 	case h.spec != "" || h.specFile != "":
 		s, err := h.loadSpec(ctx, retry)
 		if s.Headers == nil {
@@ -133,6 +136,7 @@ const defaultTimeout = 15 * time.Second
 // client calls one Scooter server's HTTP API.
 type client struct {
 	base    string
+	ui      string // the web UI base, for links
 	http    *http.Client
 	source  headerSource
 	timeout time.Duration // per non-streaming attempt; 0 means none
@@ -153,8 +157,10 @@ type signIn struct {
 }
 
 func newClient(base string, source headerSource) *client {
+	base = strings.TrimRight(base, "/")
 	return &client{
-		base:    strings.TrimRight(base, "/"),
+		base:    base,
+		ui:      base,
 		source:  source,
 		timeout: defaultTimeout,
 		fresh:   make(chan struct{}),

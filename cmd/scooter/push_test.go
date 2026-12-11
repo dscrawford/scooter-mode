@@ -30,7 +30,7 @@ func (tc *testClient) count(method string) int {
 	return n
 }
 
-func reply(f *fakeScooter, text string) {
+func webReply(f *fakeScooter, text string) {
 	run(f, "from the web",
 		map[string]any{"type": "TEXT_MESSAGE_START", "messageId": "a1", "role": "assistant"},
 		map[string]any{"type": "TEXT_MESSAGE_CONTENT", "messageId": "a1", "delta": text},
@@ -43,7 +43,7 @@ func TestWebRunArrivesAsAPush(t *testing.T) {
 	tc := startBridge(t, srv.URL, agentOptions{})
 	tc.call(t, "session/resume", map[string]any{"sessionId": "c1"}, nil)
 	waitFor(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.subs) == 1 })
-	reply(f, "web answer")
+	webReply(f, "web answer")
 	waitFor(t, func() bool { k := tc.kinds(); return len(k) > 0 && k[len(k)-1] == "session_push_end" })
 	if n := tc.count("session/push"); n != 1 {
 		t.Errorf("%d pushes", n)
@@ -129,7 +129,7 @@ func TestPromptDuringAPushEndsThePush(t *testing.T) {
 	f, srv := newFake(t)
 	f.onMessage = func(f *fakeScooter, _ string) {
 		f.emit(map[string]any{"type": "RUN_FINISHED", "threadId": "c1", "runId": "r1"})
-		reply(f, "mine")
+		webReply(f, "mine")
 	}
 	tc := startBridge(t, srv.URL, agentOptions{})
 	tc.call(t, "session/resume", map[string]any{"sessionId": "c1"}, nil)

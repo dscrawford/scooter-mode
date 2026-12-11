@@ -51,6 +51,8 @@ type fakeScooter struct {
 	abandoned   int
 	// refusals turn down the next resumes in order.
 	refusals []refusal
+	folders  []map[string]any // GET /folders
+	log      []string         // method and path of each request
 }
 
 // refusal turns down one resume: with an HTTP status, or else a RUN_ERROR
@@ -95,6 +97,9 @@ func (f *fakeScooter) emit(ev map[string]any) {
 }
 
 func (f *fakeScooter) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.log = append(f.log, r.Method+" "+r.URL.Path)
+	f.mu.Unlock()
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	writeJSON := func(status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -155,6 +160,12 @@ func (f *fakeScooter) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.URL.Path == "/models":
 		writeJSON(200, map[string]any{"default": "sonnet", "available": []string{"sonnet", "opus"}})
+	case r.Method == "GET" && r.URL.Path == "/folders":
+		writeJSON(200, map[string]any{"folders": f.folders})
+	case r.Method == "PUT" && len(parts) == 3 && parts[2] == "folder":
+		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 3 && parts[2] == "suspend":
+		writeJSON(202, map[string]any{"ok": true})
 	case len(parts) == 2 && parts[0] == "conversations":
 		writeJSON(200, map[string]any{"id": parts[1], "model": f.model})
 	case len(parts) >= 3 && parts[2] == "history":
@@ -407,11 +418,12 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("timed out")
 }
 
+// run emits a turn in agent-host's order: RUN_STARTED, then the prompt.
 func run(f *fakeScooter, text string, middle ...map[string]any) {
+	f.emit(map[string]any{"type": "RUN_STARTED", "threadId": "c1", "runId": "r1"})
 	f.emit(map[string]any{"type": "TEXT_MESSAGE_START", "messageId": "u1", "role": "user"})
 	f.emit(map[string]any{"type": "TEXT_MESSAGE_CONTENT", "messageId": "u1", "delta": text})
 	f.emit(map[string]any{"type": "TEXT_MESSAGE_END", "messageId": "u1"})
-	f.emit(map[string]any{"type": "RUN_STARTED", "threadId": "c1", "runId": "r1"})
 	for _, ev := range middle {
 		f.emit(ev)
 	}
