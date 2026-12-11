@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'scooter)
+(require 'scooter-admin)
 
 ;; Keep tests away from the user's auth-source files.
 (setq auth-sources nil)
@@ -294,7 +295,8 @@
 (defmacro scooter-test-with-list (convs &rest body)
   "Run BODY in a list buffer showing CONVS on server home."
   (declare (indent 1))
-  `(let ((scooter-servers '((home :url "https://s.example"))))
+  `(let ((scooter-servers '((home :url "https://s.example")))
+         (scooter-whoami--cache (make-hash-table :test #'eq)))
      (cl-letf (((symbol-function 'scooter-list--fetch) (lambda (_) ,convs))
                ((symbol-function 'scooter-list--start-streams) #'ignore))
        (save-window-excursion
@@ -1144,3 +1146,94 @@ profile.  `scooter-auth-browsers' holds just this Chromium."
                 (should (equal (scooter-auth-headers 'home t) '(("Cookie" . "_oauth2_proxy=good"))))
                 (should-not opened)))))))))
 
+
+;;;; Roles and the Admin Area
+
+(defmacro scooter-test-as (cookie url-var &rest body)
+  "Run BODY signed in to server home on a fake server with COOKIE."
+  (declare (indent 2))
+  `(scooter-test-with-fake-server ,url-var
+     (let ((scooter-servers `((home :url ,,url-var :auth cookie)))
+           (scooter-default-server nil)
+           (scooter-auth--cache (make-hash-table :test #'eq))
+           (scooter-whoami--cache (make-hash-table :test #'eq)))
+       (cl-letf (((symbol-function 'scooter-auth--secret) #'ignore))
+         (scooter-auth-set-cookie 'home ,cookie)
+         ,@body))))
+
+(ert-deftest scooter-test-whoami-label ()
+  (let ((scooter-whoami--cache (make-hash-table :test #'eq)))
+    (should (equal (scooter-whoami-label 'home) ""))
+    (puthash 'home '((id . "u1") (email . "me@x.com") (roles "admin" "reviewers")) scooter-whoami--cache)
+    (should (equal (scooter-whoami-label 'home) "  me@x.com · admin, reviewers"))
+    (should (scooter-admin-p 'home))
+    (puthash 'home '((id . "u2") (roles)) scooter-whoami--cache)
+    (should (equal (scooter-whoami-label 'home) "  u2"))
+    (should-not (scooter-admin-p 'home))
+    (puthash 'home '((id . "anonymous") (anonymous . t) (roles)) scooter-whoami--cache)
+    (should (equal (scooter-whoami-label 'home) ""))
+    ;; A failed read is remembered, so the dispatch doesn't ask again.
+    (puthash 'home 'failed scooter-whoami--cache)
+    (should-not (scooter-whoami-cached 'home))))
+
+(ert-deftest scooter-test-list-heading-names-the-user ()
+  (scooter-test-with-list (list '((id . "a") (title . "T")))
+    (puthash 'home '((email . "me@x.com") (roles "admin")) scooter-whoami--cache)
+    (scooter-list-refresh)
+    (should (string-match-p "\\`home  https://s.example  me@x.com · admin  1 conversation\n"
+                            (buffer-string)))))
+
+(ert-deftest scooter-test-admin-commands-only-for-admins ()
+  (scooter-test-as "member" url
+    (should (equal (scooter-whoami-roles (scooter-whoami 'home)) '("reviewers")))
+    (should-not (scooter-admin-available-p)))
+  (scooter-test-as "admin" url
+    (should (scooter-admin-available-p))
+    (should (equal (scooter-whoami-label 'home) "  root@x.com · admin, reviewers"))))
+
+(ert-deftest scooter-test-admin-refused-for-members ()
+  (scooter-test-as "member" url
+    (save-window-excursion
+      (scooter-admin 'home)
+      (unwind-protect
+          (should (string-match-p "^  Admins only: you are not in this server's admin role\\.$"
+                                  (buffer-string)))
+        (kill-buffer "*scooter-admin: home*")))))
+
+(ert-deftest scooter-test-admin-fetch-explains-errors ()
+  (cl-letf (((symbol-function 'scooter-whoami) #'ignore)
+            ((symbol-function 'scooter-request)
+             (lambda (&rest _) (signal 'scooter-http-error (list "GET /roles: 501 {}")))))
+    (should (equal (scooter-admin--fetch 'home) "Roles are not configured on this server."))))
+
+(ert-deftest scooter-test-admin-lists-adds-and-removes-members ()
+  (scooter-test-as "admin" url
+    (save-window-excursion
+      (scooter-admin 'home)
+      (unwind-protect
+          (let ((text (lambda () (buffer-substring-no-properties (point-min) (point-max)))))
+            (should (string-match-p "^home  http://127.0.0.1:[0-9]+  root@x.com · admin, reviewers$" (funcall text)))
+            (should (string-match-p "^  admin  1 member\n    Sees the Admin Area\\.\n    root@x\\.com +locked, from config$"
+                                    (funcall text)))
+            (should (string-match-p "^    alice@x\\.com +added by u1 · 2025-12-0[56]$" (funcall text)))
+            (should (string-match-p "^    gone: old@x\\.com +added by u1$" (funcall text)))
+            ;; Adding from the role heading, with the server's users offered.
+            (goto-char (point-min))
+            (search-forward "  reviewers")
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_prompt coll &rest _)
+                         (should (equal coll '("bob@x.com" "user:u4")))
+                         "bob@x.com")))
+              (call-interactively #'scooter-admin-add-member))
+            (should (string-match-p "^    bob@x\\.com +added by u1" (funcall text)))
+            ;; A member from config can't be removed.
+            (goto-char (point-min))
+            (search-forward "root@x.com")
+            (should-error (call-interactively #'scooter-admin-remove-member) :type 'user-error)
+            (goto-char (point-min))
+            (search-forward "    bob@x.com")
+            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+              (call-interactively #'scooter-admin-remove-member))
+            (should-not (string-match-p "bob@x\\.com" (funcall text)))
+            (should (string-match-p "alice@x\\.com" (funcall text))))
+        (kill-buffer "*scooter-admin: home*")))))
