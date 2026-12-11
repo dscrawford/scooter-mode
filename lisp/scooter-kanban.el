@@ -813,6 +813,23 @@ CONVERSATION is (SERVER ID) to go to instead."
       (goto-char (oref found start))
       found)))
 
+;;;###autoload
+(defun scooter-kanban-goto-board (server id)
+  "Show the boards with SERVER's board ID, its folder id, unfolded at point."
+  (pop-to-buffer-same-window (scooter-kanban--buffer))
+  (let (found)
+    (magit-map-sections
+     (lambda (s)
+       (when (and (not found) (cl-typep s 'scooter-kanban-board-section)
+                  (eq (plist-get (oref s value) :server) server)
+                  (equal (plist-get (oref s value) :id) id))
+         (setq found s)))
+     magit-root-section)
+    (if (not found)
+        (message "That board is not in the kanban buffer; g refreshes it")
+      (magit-section-show found)
+      (goto-char (oref found start)))))
+
 (defun scooter-kanban-refresh ()
   "Refetch and redraw the boards."
   (interactive)

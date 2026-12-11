@@ -291,11 +291,17 @@
           (should (string-match-p "^Recent (1)\n○ 01234567 " (buffer-string)))
           (should-not (string-match-p "void" (buffer-string))))))))
 
+(defvar scooter-test--folders nil
+  "The folders `scooter-test-with-list' serves.")
+
 (defmacro scooter-test-with-list (convs &rest body)
   "Run BODY in a list buffer showing CONVS on server home."
   (declare (indent 1))
-  `(let ((scooter-servers '((home :url "https://s.example"))))
+  `(let ((scooter-servers '((home :url "https://s.example")))
+         (scooter-list--folds-loaded t)
+         (scooter-list--saved-folds nil))
      (cl-letf (((symbol-function 'scooter-list--fetch) (lambda (_) ,convs))
+               ((symbol-function 'scooter-list--fetch-folders) (lambda (_) scooter-test--folders))
                ((symbol-function 'scooter-list--start-streams) #'ignore))
        (save-window-excursion
          (scooter-list 'home)
@@ -364,6 +370,148 @@
 (ert-deftest scooter-test-list-shows-fetch-errors ()
   (scooter-test-with-list "Scooter[home]: login required"
     (should (string-match-p "^  Scooter\\[home\\]: login required$" (buffer-string)))))
+
+;;; Folders
+
+(defmacro scooter-test-with-folders (&rest body)
+  "Run BODY in the list buffer of a fake server with folders, folds kept in a temp file."
+  (declare (indent 0))
+  `(scooter-test-with-fake-server url
+     (let* ((scooter-servers `((home :url ,url)))
+            (scooter-list-view 'folders)
+            (scooter-list-folds-file (make-temp-file "scooter-folds"))
+            (scooter-list--folds-loaded nil)
+            (scooter-list--saved-folds nil))
+       (delete-file scooter-list-folds-file)
+       (cl-letf (((symbol-function 'scooter-list--start-streams) #'ignore))
+         (save-window-excursion
+           (scooter-list 'home)
+           (unwind-protect (progn ,@body)
+             (when (get-buffer "*scooter: home*") (kill-buffer "*scooter: home*"))
+             (ignore-errors (delete-file scooter-list-folds-file))))))))
+
+(defun scooter-test--goto (text)
+  "Move to the start of the line holding TEXT."
+  (goto-char (point-min))
+  (search-forward text)
+  (goto-char (pos-bol)))
+
+(ert-deftest scooter-test-list-folders-as-the-web-sidebar ()
+  (scooter-test-with-folders
+    (let ((text (buffer-string)))
+      ;; Starred, then the user's folders with the board last, then Recent.
+      (should (string-match-p (concat "^★ Starred (1)\n● Fix login .*\n"
+                                      "Folders (2)\n"
+                                      "  Work (0)\n"
+                                      "    Sub (0)\n"
+                                      "  ▦ Roadmap (0)  board, RET opens it\n"
+                                      "Recent (1)\n○ 01234567 ")
+                              text))
+      ;; A board's stages are the kanban buffer's business.
+      (should-not (string-match-p "Doing" text)))))
+
+(ert-deftest scooter-test-list-move-files-and-unfiles ()
+  (scooter-test-with-folders
+    (scooter-test--goto "01234567")
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_p table &rest _)
+                 ;; Only the user's folders, by path, and Recent.
+                 (should (equal (mapcar #'car table) '("Recent" "Work" "Work / Sub")))
+                 "Work / Sub")))
+      (scooter-list-move))
+    (should (string-match-p "^    Sub (1)\n○ 01234567 " (buffer-string)))
+    (should-not (string-match-p "^Recent" (buffer-string)))
+    (scooter-test--goto "01234567")
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "Recent")))
+      (scooter-list-move))
+    (should (string-match-p "^Recent (1)\n○ 01234567 " (buffer-string)))))
+
+(ert-deftest scooter-test-list-folder-new-rename-delete ()
+  (scooter-test-with-folders
+    (scooter-test--goto "  Work")
+    (scooter-list-new-folder "Notes")
+    (should (string-match-p "^    Sub (0)\n    Notes (0)\n" (buffer-string)))
+    (scooter-test--goto "Notes")
+    (scooter-list-rename-folder (scooter-list--folder-at-point) "Ideas")
+    (should (string-match-p "^    Ideas (0)\n" (buffer-string)))
+    (scooter-test--goto "  Work")
+    (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+      (scooter-list-delete-folder))
+    ;; Its subfolders move up a level.
+    (should (string-match-p "^Folders (3)\n  Sub (0)\n  Ideas (0)\n  ▦ Roadmap" (buffer-string)))
+    ;; A board is kanban's: no nesting in it from here.
+    (scooter-test--goto "Roadmap")
+    (scooter-list-new-folder "Top")
+    (should (string-match-p "^  Top (0)\n" (buffer-string)))
+    (scooter-test--goto "Sub (0)")
+    (should-error (scooter-list-new-folder "") :type 'user-error)))
+
+(ert-deftest scooter-test-list-new-in-a-folder-files-before-the-first-send ()
+  (scooter-test-with-folders
+    (let (opened)
+      (cl-letf (((symbol-function 'scooter-open) (lambda (server id) (setq opened (list server id)))))
+        (scooter-test--goto "  Work")
+        (call-interactively #'scooter-list-new))
+      ;; Filed, then opened with no message sent: a draft in Work.
+      (should (equal opened '(home "n1")))
+      (should (string-match-p "^  Work (1)\n● New conversation (draft)" (buffer-string)))
+      (scooter-test--goto "(draft)")
+      (should (eq (get-text-property (+ 2 (point)) 'font-lock-face) 'scooter-list-draft)))))
+
+(ert-deftest scooter-test-list-c-on-a-board-points-at-kanban ()
+  (scooter-test-with-folders
+    (scooter-test--goto "Roadmap")
+    (should-error (call-interactively #'scooter-list-new) :type 'user-error)))
+
+(ert-deftest scooter-test-list-ret-on-a-board-opens-kanban ()
+  (scooter-test-with-folders
+    (let (shown)
+      (cl-letf (((symbol-function 'scooter-kanban-goto-board) (lambda (&rest args) (setq shown args))))
+        (scooter-test--goto "Roadmap")
+        (scooter-list-open))
+      (should (equal shown '(home "b1"))))))
+
+(ert-deftest scooter-test-list-folds-are-remembered ()
+  (scooter-test-with-folders
+    (scooter-test--goto "  Work")
+    (magit-section-hide (magit-current-section))
+    (kill-buffer "*scooter: home*")
+    (should (equal (with-temp-buffer (insert-file-contents scooter-list-folds-file)
+                                     (read (current-buffer)))
+                   '((home . "f1"))))
+    ;; A new Emacs: the fold comes back from the file.
+    (setq scooter-list--folds-loaded nil scooter-list--saved-folds nil)
+    (scooter-list 'home)
+    (scooter-test--goto "  Work")
+    (should (oref (magit-current-section) hidden))
+    (scooter-test--goto "    Sub")
+    (should (invisible-p (point)))))
+
+(ert-deftest scooter-test-list-toggle-view ()
+  (scooter-test-with-folders
+    (scooter-list-toggle-view)
+    (should-not (string-match-p "^Folders" (buffer-string)))
+    (should (string-match-p "^★ Starred (1)\n● Fix login .*\nRecent (1)\n" (buffer-string)))
+    (scooter-list-toggle-view)
+    (should (string-match-p "^Folders (2)" (buffer-string)))))
+
+(ert-deftest scooter-test-list-without-placements-shows-the-table ()
+  ;; An API key gets folders but not what is in them.
+  (let ((scooter-test--folders '(:folders (((id . "f1") (name . "Work") (kind . "user"))) :placed nil)))
+    (scooter-test-with-list (list '((id . "a") (title . "T")))
+      (should (string-match-p "can't see which folder holds what" (buffer-string)))
+      (should (string-match-p "^Recent (1)\n● T" (buffer-string)))
+      (should-error (scooter-list-new-folder "x") :type 'user-error))))
+
+(ert-deftest scooter-test-list-drafts ()
+  (should (scooter-list-draft-p '((id . "a") (title . "New chat"))))
+  (should (scooter-list-draft-p '((id . "a"))))
+  (should-not (scooter-list-draft-p '((id . "a") (title . "New chat") (lastReplyAt . 1))))
+  (should-not (scooter-list-draft-p '((id . "a") (title . "New chat") (runStartedAt . 1))))
+  (should-not (scooter-list-draft-p '((id . "a") (title . "New chat") (userTitled . t))))
+  (should-not (scooter-list-draft-p '((id . "a") (title . "Fix it"))))
+  (should (equal (substring-no-properties (scooter-list--col-title '((id . "a"))))
+                 "New conversation (draft)")))
 
 (ert-deftest scooter-test-list-help-key ()
   (with-temp-buffer
