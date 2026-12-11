@@ -32,12 +32,12 @@ deps:
 
 # ERT tests with the dev shell's pinned nixpkgs dependencies.
 ert:
-    emacs -Q --batch -L lisp -L test -l test/scooter-test.el -l test/scooter-kanban-test.el -l test/scooter-api-keys-test.el -l test/scooter-version-test.el -l test/scooter-grants-test.el -l test/scooter-oneshot-test.el -l test/scooter-diagram-test.el -f ert-run-tests-batch-and-exit
+    emacs -Q --batch -L lisp -L test -l test/scooter-test.el -l test/scooter-kanban-test.el -l test/scooter-api-keys-test.el -l test/scooter-version-test.el -l test/scooter-grants-test.el -l test/scooter-oneshot-test.el -l test/scooter-diagram-test.el -l test/scooter-mcp-test.el -f ert-run-tests-batch-and-exit
 
 # ERT tests via Cask against the latest MELPA dependencies (needs network).
 ert-melpa:
     cask install
-    cask exec ert-runner test/scooter-test.el test/scooter-kanban-test.el test/scooter-api-keys-test.el test/scooter-version-test.el test/scooter-grants-test.el test/scooter-oneshot-test.el test/scooter-diagram-test.el
+    cask exec ert-runner test/scooter-test.el test/scooter-kanban-test.el test/scooter-api-keys-test.el test/scooter-version-test.el test/scooter-grants-test.el test/scooter-oneshot-test.el test/scooter-diagram-test.el test/scooter-mcp-test.el
 
 # All unit tests, Go and Elisp.
 test-unit: test-go deps ert

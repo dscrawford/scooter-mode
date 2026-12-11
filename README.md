@@ -349,6 +349,40 @@ provides it: a contrib the server doesn't enable, such as `kanban` or
 `apikeys`, or the Scooter release that added it, such as v1.6.0 for the
 Admin Area.
 
+### MCP servers
+
+`C-c s m` (`scooter-mcp-servers`; with `C-u`, pick the server) is the web
+UI's Settings → MCP servers: MCP servers started in every sandbox of yours,
+from an npm or PyPI package or a nixpkgs attribute. The agent sees their
+tools as `mcp__sandbox-<name>__…`, and a change reaches running sandboxes
+within a couple of minutes.
+
+```
+MCP servers on home  https://scooter.example.org
+Servers (1)
+  fetch  PyPI  enabled
+    mcp-server-fetch
+Catalog (25)
+  fetch  PyPI  added
+    Fetch a URL and read it as markdown
+  filesystem  npm
+    File access scoped to /workspace
+    @modelcontextprotocol/server-filesystem /workspace
+Registry: notes (2)
+  io.github.acme/paid  PyPI  needs an API key
+```
+
+**Catalog** is the deployment's curated list; `s` searches the MCP
+registry, showing its first 20 runnable matches that aren't in the catalog.
+`a` adds the catalog or registry row at point, asking its name and
+arguments (shell-quoted; don't put API keys there, the agent can read
+them). `c` adds any package. A sandbox's servers can't be given API keys,
+so rows marked "needs an API key" can't be added. `!` enables or disables
+the server at point, `D` removes it, `RET` shows a row's details and `?`
+lists everything. A server without the mcpservers contrib says so; a
+server you sign in to with an API key refuses at once, since MCP servers
+need cookie or OIDC sign-in.
+
 ### Sandbox files over Tramp
 
 `C-c s f` (`scooter-find-file`) opens a file in a conversation's sandbox:
