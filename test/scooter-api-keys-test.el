@@ -21,9 +21,8 @@
        ,@body)))
 
 (defun scooter-api-keys-test--refusal (form-fn)
-  "Return the message FORM-FN's `scooter-needs-session' carries."
-  (let ((err (should-error (funcall form-fn) :type 'scooter-needs-session)))
-    (cadr err)))
+  "Return the text of the `user-error' FORM-FN signals, as Emacs shows it."
+  (error-message-string (should-error (funcall form-fn) :type 'user-error)))
 
 ;;;; Which server, which URL
 
@@ -73,7 +72,7 @@
       (let ((msg (scooter-api-keys-test--refusal
                   (lambda () (scooter-request 'home method path)))))
         (should (string-match-p (concat "\\`Scooter\\[home\\]: " (regexp-quote feature)
-                                        " needs cookie or OIDC sign-in")
+                                        ": needs cookie or OIDC sign-in")
                                 msg))))
     (should (string-match-p "Live updates"
                             (scooter-api-keys-test--refusal
@@ -99,7 +98,7 @@
 
 (ert-deftest scooter-api-keys-test-kanban-shows-why-and-follows-nothing ()
   (scooter-api-keys-test-on-key-server
-    (should (string-match-p "The kanban board needs cookie or OIDC sign-in"
+    (should (string-match-p "\\`Scooter\\[home\\]: The kanban board: needs cookie or OIDC sign-in"
                             (scooter-kanban--fetch 'home)))
     (should-not (scooter-kanban--fetch-user 'home))
     (with-temp-buffer

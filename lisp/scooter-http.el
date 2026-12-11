@@ -96,8 +96,8 @@ HEADERS is an alist.  BODY is a string sent with CONTENT-TYPE."
 (defun scooter-request (server method path &optional body)
   "Send METHOD PATH to SERVER with BODY (encoded as JSON); return the reply.
 Reloads auth once on an auth wall, then signals `scooter-auth-wall'.
-On an API-key server, a path the key can't call signals
-`scooter-needs-session' without sending anything."
+On an API-key server, a path the key can't call is a `user-error',
+raised without sending anything."
   (scooter-server-check-route server method path)
   (let ((url (scooter-server-api-url server path))
         (payload (and body (json-encode body)))

@@ -129,8 +129,8 @@ A key reaches a smaller API than a browser session: list, open, chat,
 star, retitle, stop, suspend and file conversations into folders. On an
 `api-key` server, everything else (the kanban board, personal skills and
 hooks, web services, links, sandbox size/restart/compact/visibility, Tramp,
-live updates) stops at once with "*Feature* needs cookie or OIDC sign-in;
-this server uses an API key", without sending the request; `C-c s b` offers
+live updates) stops at once with "*Feature*: needs cookie or OIDC
+sign-in, not an API key", without sending the request; `C-c s b` offers
 only the actions a key may take. Where `/webhooks` has its own host, name
 it with `:webhooks-url`:
 
