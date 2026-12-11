@@ -118,8 +118,6 @@ Example:
      . "Sandbox controls"))
   "Paths an API key can't call, to the feature named when one is refused.")
 
-(define-error 'scooter-needs-session "Needs a browser session" 'user-error)
-
 (defun scooter-server-api-key-allows-p (method path)
   "Non-nil when Scooter's API-key endpoint serves METHOD PATH."
   (when-let* ((re (alist-get method scooter-server-api-key-routes nil nil #'equal)))
@@ -128,12 +126,11 @@ Example:
          (string-match-p re path))))
 
 (defun scooter-server-require-session (server &optional feature)
-  "Signal `scooter-needs-session' if SERVER signs in with an API key.
-FEATURE names what needs the session."
+  "Signal a `user-error' if SERVER signs in with an API key.
+FEATURE names what needs a browser session."
   (when (scooter-server-api-key-p server)
-    (signal 'scooter-needs-session
-            (list (format "Scooter[%s]: %s needs cookie or OIDC sign-in; this server uses an API key"
-                          server (or feature "This"))))))
+    (user-error "Scooter[%s]: %s: needs cookie or OIDC sign-in, not an API key"
+                server (or feature "This"))))
 
 (defun scooter-server-check-route (server method path)
   "Refuse METHOD PATH on SERVER before sending it, if its API key can't call it."
