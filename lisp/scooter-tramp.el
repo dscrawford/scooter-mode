@@ -84,8 +84,7 @@ A slug shared by several conversations names the most recent."
 
 (defun scooter-tramp-spec-json (server name)
   "Return the tunnel spec for SERVER's conversation NAME as JSON."
-  (when (scooter-server-api-key-p server)
-    (user-error "Scooter[%s]: Tramp needs a cookie or OIDC login, not an API key" server))
+  (scooter-server-require-session server "Tramp")
   (let ((json-encoding-pretty-print nil))
     (json-encode `((url . ,(scooter-server-url server))
                    (conversation . ,(scooter-tramp-resolve server name))
@@ -169,6 +168,7 @@ In a Scooter shell it opens that shell's conversation; a prefix argument asks."
   (interactive (or (and (not current-prefix-arg) (scooter-agent-shell-conversation))
                    (let ((server (scooter-current-server current-prefix-arg)))
                      (list server (scooter-read-conversation server)))))
+  (scooter-server-require-session server "Tramp")
   (find-file (if (equal (list server id) (scooter-agent-shell-conversation))
                  (scooter-agent-shell-directory)
                (scooter-tramp-file-name server id))))
