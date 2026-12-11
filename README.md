@@ -73,13 +73,34 @@ cookie or OIDC login.
 `scooter acp --server https://scooter.example.org` is an
 [ACP](https://agentclientprotocol.com) agent on stdin/stdout. A new ACP session
 creates a Scooter conversation; `--conversation <id>` attaches the first one to
-an existing conversation instead. Auth headers come from
-`--headers-command` (or `--headers-file`), as a JSON object such as
-`{"Authorization": "Bearer …"}` or `{"Cookie": "_oauth2_proxy=…"}`. With an API
-key, point `--server` at `/webhooks/agent-api/v1` on the host that serves
-`/webhooks` and send it as the Bearer. The command
-is rerun once when the server's auth proxy rejects a request, with `{retry}`
-in it replaced by `t` (otherwise `nil`).
+an existing conversation instead. `session/list` returns your top-level
+conversations in the web sidebar's order (starred, then most recently active),
+with their status, star, visibility and linked sources under `_meta.scooter`;
+`session/resume` attaches without replaying history, and `session/close` stops
+following a conversation. Sessions offer a `model` config option from the
+server's `/models`; once you pick one, prompts go through `/agui` with
+`X-Agent-Model`, as the web UI sends them (the conversation's own model needs
+no pick and keeps `/messages`). Image prompts (png, jpeg, gif, webp, up to 5 MB)
+go through `/agui` too, and images in history and live runs (yours, the
+agent's, and tool results') are fetched from the conversation's assets and
+inlined. A run started elsewhere (the web UI, a webhook, a schedule) arrives as
+a `session/push`, its prompt included, and ends with `session_push_end`; while
+any run is going, `_session/steering` adds your prompt to it, as the web UI's
+interrupt does. `--replay-turns N` replays only the last N turns of a long
+conversation.
+
+Auth headers come from `--headers-command` (or `--headers-file`), as a JSON
+object such as `{"Authorization": "Bearer …"}` or `{"Cookie": "_oauth2_proxy=…"}`.
+With an API key, point `--server` at `/webhooks/agent-api/v1` on the host that
+serves `/webhooks` and send it as the Bearer. The command is rerun once when the
+server's auth proxy rejects a request, with `{retry}` in it replaced by `t`
+(otherwise `nil`): first without it, in case the headers already changed, and
+with it only when they didn't. Requests refused at the same time share that one
+rerun, so an expired session asks you to sign in once, then the refused request
+is retried and the event streams reconnect. If the command prints `null`, a
+sign-in is already open elsewhere and the bridge asks again shortly rather than
+prompting twice. Requests other than streams give up after `--request-timeout`
+(15s) and name the server.
 
 ```sh
 nix run github:chadac-me/scooter-cli -- acp --server https://scooter.example.org \
@@ -92,6 +113,15 @@ nix run github:chadac-me/scooter-cli -- acp --server https://scooter.example.org
 stdin/stdout to a conversation's sshd, for use as an ssh `ProxyCommand`.
 `--spec-file FILE` reads the server, conversation and headers from one JSON
 file instead: `{"url": …, "conversation": …, "headers": {…}}`.
+While the ssh service doesn't answer (the proxy's status poll fails with a
+5xx, says it isn't running, or the upgrade gets a 5xx), it resumes the
+conversation if it isn't running, starts the sandbox's `ssh` web service and
+retries, for up to `--wait` (default 5m). From a shell:
+
+```sh
+ssh -o ProxyCommand="scooter tunnel --server https://scooter.example.org --conversation <id> \
+      --headers-command 'pass show scooter/headers'" root@sandbox
+```
 
 ## Development
 
