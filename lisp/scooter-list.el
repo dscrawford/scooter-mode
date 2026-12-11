@@ -23,6 +23,7 @@
 (require 'magit-section)
 (require 'scooter-server)
 (require 'scooter-http)
+(require 'scooter-link)
 (require 'transient)
 (require 'url-util)
 
@@ -188,6 +189,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
   "+" #'scooter-list-new-folder
   "R" #'scooter-list-rename-folder
   "D" #'scooter-list-delete-folder
+  "I" #'scooter-toggle-link-icons
   "?" #'scooter-list-dispatch)
 
 (define-derived-mode scooter-list-mode magit-section-mode "Scooter"
@@ -225,6 +227,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
    ["List"
     ("c" "New (in the folder at point)" scooter-list-new)
     ("g" "Refresh" scooter-list-refresh)
+    ("I" "PR icons on/off" scooter-toggle-link-icons)
     ("S" "More Scooter commands" scooter-dispatch)]])
 
 ;;;###autoload
@@ -367,11 +370,16 @@ The server has no flag for it, so this reads what a first send changes."
       (mapcar (lambda (s) `((source . ,s))) (alist-get 'sources conv))))
 
 (defun scooter-list--col-links (conv)
-  "Links cell for CONV."
-  (propertize (string-join (delete-dups (delq nil (mapcar #'scooter-list--link-label
-                                                          (scooter-list--links conv))))
-                           " ")
-              'font-lock-face 'scooter-list-link))
+  "Links cell for CONV, each PR or MR in its state's colour."
+  (let ((seen nil))
+    (string-join
+     (delq nil (mapcar (lambda (link)
+                         (when-let* ((label (scooter-list--link-label link))
+                                     ((not (member label seen))))
+                           (push label seen)
+                           (scooter-link-decorate link label 'scooter-list-link)))
+                       (scooter-list--links conv)))
+     " ")))
 
 (defun scooter-list--col-owner (conv)
   "Owner cell for CONV, its user part when an email."
@@ -418,8 +426,11 @@ Insert nothing when the last field is empty."
         (scooter-list--insert-detail
          label (or source "") (or (alist-get 'resourceType link) "")
          (string-join (delq nil (list (and (not (equal short source))
-                                           (propertize short 'font-lock-face 'scooter-list-link))
-                                      (or (alist-get 'title link) (alist-get 'url link))))
+                                           (scooter-link-decorate link short 'scooter-list-link))
+                                      (string-join (delq nil (list (scooter-link-state-label link)
+                                                                   (or (alist-get 'title link)
+                                                                       (alist-get 'url link))))
+                                                   ": ")))
                       " ")))
       (setq label ""))
     (scooter-list--insert-detail

@@ -6,8 +6,9 @@
 ;; /webhooks/agent-api/v1/whoami: JSON for the key sct_good, else a 401.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
-;; /conversations: two conversations, and POST adds an empty one;
-;; /conversations/events: an empty stream.
+;; /conversations: two conversations, and POST adds an empty one; c1's
+;; PR #12 is open, then merged on later reads.
+;; /conversations/events: one upsert.
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
 ;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
 ;; stage Doing, kept in memory as the web UI's routes change them.
@@ -17,7 +18,9 @@
 (require 'seq)
 
 (defvar fake--convs
-  (list '((id . "c1") (title . "Fix login") (model . "m1") (starred . t) (runStartedAt . 1) (lastActivityAt . 1))
+  (list '((id . "c1") (title . "Fix login") (model . "m1") (starred . t) (runStartedAt . 1) (lastActivityAt . 1)
+          (links . [((source . "github") (resourceType . "pull_request") (url . "https://github.com/o/r/pull/12")
+                     (title . "Fix login") (state . "open"))]))
         '((id . "0123456789") (status . "suspended") (lastReplyAt . 1))))
 
 (defvar fake--folders
@@ -30,6 +33,8 @@
 (defvar fake--placements '(("c1" . "starred")))
 
 (defvar fake--next 0)
+
+(defvar fake--list-reads 0 "How many times /conversations was read.")
 
 (defun fake--json (value)
   "Encode VALUE, an alist or list, as JSON."
@@ -76,6 +81,8 @@
   (let ((json (and (not (string-empty-p body)) (json-read-from-string body))))
     (cond
      ((string-match-p "\\`GET /conversations " head)
+      (when (= (cl-incf fake--list-reads) 2)
+        (setf (alist-get 'state (aref (alist-get 'links (car fake--convs)) 0)) "merged"))
       (fake--ok conn (vconcat fake--convs)))
      ((string-match-p "\\`POST /conversations " head)
       (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1))))
@@ -87,7 +94,8 @@
         (when folder (push (cons id folder) fake--placements))
         (fake--ok conn `((folderId . ,folder)))))
      ((string-match-p "\\`GET /conversations/events" head)
-      (fake--reply conn "200 OK" "text/event-stream" ""))
+      (fake--reply conn "200 OK" "text/event-stream"
+                   "data: {\"kind\":\"upsert\",\"conversation\":{\"id\":\"c1\"}}\n\n"))
      ((string-match-p "\\`GET /folders " head)
       (fake--ok conn (fake--folder-list)))
      ((string-match-p "\\`POST /folders " head)
