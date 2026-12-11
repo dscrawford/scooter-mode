@@ -46,6 +46,7 @@
 (declare-function scooter-sandbox "scooter-conversation")
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
+(autoload 'scooter-grants "scooter-grants" nil t)
 (autoload 'scooter-kanban-edit-dispatch "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-description "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-at-point "scooter-kanban-edit" nil t)
@@ -697,6 +698,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "w" #'scooter-list-copy-url
   "v" #'scooter-web-services
   "l" #'scooter-links
+  "G" #'scooter-grants
   "C-c C-b" #'scooter-sandbox
   "g" #'scooter-kanban-refresh
   "?" #'scooter-kanban-dispatch)
@@ -737,6 +739,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("C-c C-b" "Sandbox…" scooter-sandbox)
     ("v" "Web services" scooter-web-services)
     ("l" "Links" scooter-links)
+    ("G" "Grants and approvals" scooter-grants)
     ("b" "Browse" scooter-list-browse)]
    ["Board"
     ("c" "New conversation here" scooter-kanban-new)

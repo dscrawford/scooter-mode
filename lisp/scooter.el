@@ -30,6 +30,7 @@
 (declare-function scooter-sandbox "scooter-conversation")
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
+(autoload 'scooter-grants "scooter-grants" nil t)
 (autoload 'scooter-kanban "scooter-kanban" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 
@@ -138,6 +139,7 @@
     ("b" "Sandbox" scooter-sandbox)
     ("w" "Web services" scooter-web-services)
     ("k" "Links" scooter-links)
+    ("G" "Grants and approvals" scooter-grants)
     ("M" "Put on a board" scooter-kanban-file)]
    ["From here"
     ("r" "New from region" scooter-new-from-region)
@@ -165,7 +167,8 @@
   "p" #'scooter-new-from-project
   "b" #'scooter-sandbox
   "w" #'scooter-web-services
-  "k" #'scooter-links)
+  "k" #'scooter-links
+  "G" #'scooter-grants)
 
 (provide 'scooter)
 ;;; scooter.el ends here

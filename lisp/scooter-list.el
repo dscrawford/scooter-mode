@@ -27,6 +27,7 @@
 (autoload 'scooter-sandbox "scooter-conversation" nil t)
 (autoload 'scooter-web-services "scooter-conversation" nil t)
 (autoload 'scooter-links "scooter-conversation" nil t)
+(autoload 'scooter-grants "scooter-grants" nil t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
 
 (defface scooter-list-awaiting '((t :inherit (warning bold)))
@@ -138,6 +139,7 @@
   "m" #'scooter-sandbox
   "v" #'scooter-web-services
   "l" #'scooter-links
+  "G" #'scooter-grants
   "g" #'scooter-list-refresh
   "?" #'scooter-list-dispatch)
 
@@ -160,7 +162,8 @@
     ("k" "Stop run" scooter-list-cancel)
     ("z" "Suspend" scooter-list-suspend)
     ("m" "Sandbox…" scooter-sandbox)
-    ("v" "Web services" scooter-web-services)]
+    ("v" "Web services" scooter-web-services)
+    ("G" "Grants and approvals" scooter-grants)]
    ["Links"
     ("f" "Files" scooter-list-files)
     ("b" "Browse" scooter-list-browse)

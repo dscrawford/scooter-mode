@@ -48,6 +48,15 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   point in `scooter-list` (`m`, `v`, `l` there), and `C-u` picks another.
   Links added while a conversation is open, and web services the agent
   starts, show up as notes in its shell.
+- `C-c s G` (`scooter-grants`, `G` in the list and on a card) shows what
+  the conversation has already been allowed, as the web Approvals tab does:
+  each grant's provider, what it covers, its scope, who granted it and when,
+  and when it ends (active ones soonest first, ended ones folded below).
+  `k` revokes the grant at point after asking, `e` extends it or makes it
+  indefinite, `v` revives an ended one; a verb you may not use says why
+  instead. Above them, the approval cards still waiting say whether you can
+  approve each and, when not, why. Grants are per conversation; `g`
+  refreshes after a change in the web UI.
 - `C-c s c`, `C-c s r`, `C-c s p` start a conversation from a prompt, the
   region, or the current project; `C-c s R` sends the region to an existing
   one.
@@ -168,7 +177,7 @@ them doesn't open a tab for each.
   (`scooter-kanban-announce-moves`).
 - The list's conversation keys work on cards too: `s` star, `t` retitle,
   `k` stop, `z` suspend, `C-c C-b` sandbox, `v` web services, `l` links,
-  `b` browser, `w` copy URL.
+  `G` grants, `b` browser, `w` copy URL.
 - Boards: `N` new, `R` rename, `D` delete; `E` edits the stages, tags and
   skills of the board at point. `?` lists everything.
 
