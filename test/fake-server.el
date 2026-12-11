@@ -5,7 +5,10 @@
 ;; /forbidden: Scooter's own JSON 403.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
-;; /conversations: two conversations; /conversations/events: an empty stream.
+;; /conversations: two; c1's PR #12 is open, then merged on later reads.
+;; /conversations/events: one upsert.
+
+(defvar fake--list-reads 0 "How many times /conversations was read.")
 
 (defun fake--reply (conn status ctype body)
   (process-send-string
@@ -20,9 +23,11 @@
                          (cond
                           ((string-match-p "\\`GET /conversations " text)
                            (fake--reply conn "200 OK" "application/json"
-                                        "[{\"id\":\"c1\",\"title\":\"Fix login\",\"model\":\"m1\",\"starred\":true,\"runStartedAt\":1,\"lastActivityAt\":1},{\"id\":\"0123456789\",\"status\":\"suspended\"}]"))
+                                        (format "[{\"id\":\"c1\",\"title\":\"Fix login\",\"model\":\"m1\",\"starred\":true,\"runStartedAt\":1,\"lastActivityAt\":1,\"links\":[{\"source\":\"github\",\"resourceType\":\"pull_request\",\"url\":\"https://github.com/o/r/pull/12\",\"title\":\"Fix login\",\"state\":\"%s\"}]},{\"id\":\"0123456789\",\"status\":\"suspended\"}]"
+                                                (if (= (setq fake--list-reads (1+ fake--list-reads)) 1) "open" "merged"))))
                           ((string-match-p "\\`GET /conversations/events" text)
-                           (fake--reply conn "200 OK" "text/event-stream" ""))
+                           (fake--reply conn "200 OK" "text/event-stream"
+                                        "data: {\"kind\":\"upsert\",\"conversation\":{\"id\":\"c1\"}}\n\n"))
                           ((string-match-p "\\`[A-Z]+ /forbidden" text)
                            (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
                           ((string-match-p "\\`GET /oauth2/auth " text)

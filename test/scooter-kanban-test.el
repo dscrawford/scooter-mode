@@ -120,6 +120,44 @@
       (should (string-match-p "tag    dotfiles  blue" text))
       (should (string-match-p "skill  Repos  board-repos" text)))))
 
+(defun scooter-kanban-test--with-prs (method path body)
+  "The fake server's reply, with a merged PR on c1 (Design) and c5 (Done)."
+  (let ((reply (scooter-kanban-test--reply method path body)))
+    (if (equal (list method path) '("GET" "/conversations"))
+        (mapcar (lambda (c)
+                  (if (member (alist-get 'id c) '("c1" "c5"))
+                      (cons `(links . [((source . "github") (resourceType . "pull_request")
+                                        (url . ,(format "https://github.com/o/r/pull/%s" (substring (alist-get 'id c) 1)))
+                                        (title . "PR") (state . "merged"))
+                                       ((source . "slack") (resourceType . "thread"))])
+                            c)
+                    c))
+                reply)
+      reply)))
+
+(ert-deftest scooter-kanban-test-pr-states-and-merged-not-done ()
+  (let ((reply (symbol-function 'scooter-kanban-test--with-prs))
+        (scooter-link-icons nil))
+    (cl-letf (((symbol-function 'scooter-kanban-test--reply)
+               (let ((orig (symbol-function 'scooter-kanban-test--reply)))
+                 (lambda (m p b)
+                   (cl-letf (((symbol-function 'scooter-kanban-test--reply) orig))
+                     (funcall reply m p b))))))
+      (scooter-kanban-test-with-board
+        (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+          ;; A card row lists its PRs, not its other links.
+          (should (string-match-p "PR #4 open, CI green · #1 · Agent · 5m ago" text))
+          ;; Merged but short of Done: the stage and board say so; Done doesn't.
+          (should (string-match-p "^Work  5 cards  ! ● merged$" text))
+          (should (string-match-p "  Design (3) ● merged\n" text))
+          (should (string-match-p "  Done (1)\n" text)))
+        (scooter-kanban-test--goto "Fix login")
+        (search-forward "#1")
+        (should (eq (get-text-property (match-beginning 0) 'font-lock-face) 'scooter-link-merged))
+        (goto-char (point-min))
+        (search-forward "5 cards  ! ● merged")
+        (should (equal (get-text-property (1- (point)) 'help-echo) "1 card with a merged PR, not in Done"))))))
+
 (ert-deftest scooter-kanban-test-done-blockers-dont-block ()
   (scooter-kanban-test-with-board
     (scooter-kanban-test--goto "Write docs")

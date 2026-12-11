@@ -327,6 +327,88 @@
                  "#12 slack"))
   (should (equal (scooter-list--col-links '((sources "jira"))) "jira")))
 
+;;;; PR and MR states on links
+
+(defun scooter-test--pr (state)
+  "A PR link in STATE."
+  `((source . "github") (resourceType . "pull_request") (url . "https://github.com/o/r/pull/12")
+    (title . "Fix login") (state . ,state)))
+
+(ert-deftest scooter-test-link-state-faces-and-tooltips ()
+  (let ((scooter-link-icons nil))
+    (pcase-dolist (`(,state ,face ,tip) '(("open" scooter-link-open "Open: Fix login")
+                                          ("draft" scooter-link-draft "Draft: Fix login")
+                                          ("merged" scooter-link-merged "Merged: Fix login")
+                                          ("closed" scooter-link-closed "Closed: Fix login")))
+      (let ((s (scooter-link-decorate (scooter-test--pr state) "#12" 'scooter-list-link)))
+        (should (equal s "#12"))
+        (should (eq (get-text-property 0 'font-lock-face s) face))
+        (should (equal (get-text-property 0 'help-echo s) tip))))
+    ;; No state, or one this client doesn't know: drawn as before.
+    (dolist (state '(nil "queued"))
+      (let ((s (scooter-link-decorate (scooter-test--pr state) "#12" 'scooter-list-link)))
+        (should (eq (get-text-property 0 'font-lock-face s) 'scooter-list-link))
+        (should-not (get-text-property 0 'help-echo s))))))
+
+(ert-deftest scooter-test-link-state-icons ()
+  (let ((installed (featurep 'nerd-icons))
+        (asked nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'nerd-icons-octicon)
+                   (lambda (name &rest args) (push (cons name (plist-get args :face)) asked) "G")))
+          (provide 'nerd-icons)
+          (let ((scooter-link-icons t))
+            (let ((s (scooter-link-decorate (scooter-test--pr "merged") "#12")))
+              (should (equal s "G #12"))
+              (should (equal (get-text-property 0 'help-echo s) "Merged: Fix login")))
+            (should (equal asked '(("nf-oct-git_merge" . scooter-link-merged))))
+            (should-not (scooter-link-icon "queued")))
+          (let ((scooter-link-icons nil))
+            (should (equal (scooter-link-decorate (scooter-test--pr "merged") "#12") "#12"))))
+      (unless installed (setq features (delq 'nerd-icons features))))))
+
+(ert-deftest scooter-test-list-shows-link-states ()
+  (let ((scooter-link-icons nil))
+    (let ((cell (scooter-list--col-links `((links . [,(scooter-test--pr "merged") ((source . "slack"))])))))
+      (should (equal cell "#12 slack"))
+      (should (eq (get-text-property 0 'font-lock-face cell) 'scooter-link-merged))
+      (should (eq (get-text-property 4 'font-lock-face cell) 'scooter-list-link)))
+    (scooter-test-with-list (list `((id . "a") (title . "T") (links . [,(scooter-test--pr "closed")])))
+      (goto-char (point-min))
+      (search-forward "● T")
+      (magit-section-show (magit-current-section))
+      (should (string-match-p "links +github +pull_request +#12 Closed: Fix login"
+                              (buffer-substring-no-properties (point-min) (point-max)))))))
+
+(ert-deftest scooter-test-link-icons-key ()
+  (require 'scooter-kanban)
+  (should (eq (keymap-lookup scooter-list-mode-map "I") #'scooter-toggle-link-icons))
+  (should (eq (keymap-lookup scooter-kanban-mode-map "I") #'scooter-toggle-link-icons))
+  (let ((scooter-link-icons t))
+    (with-temp-buffer
+      (scooter-toggle-link-icons)
+      (should-not scooter-link-icons))))
+
+(ert-deftest scooter-test-list-redraws-when-a-pr-state-changes ()
+  ;; The fake server's PR is open, then merged, and its event stream
+  ;; sends the upsert that change makes.
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url)))
+          (scooter-link-icons nil))
+      (save-window-excursion
+        (scooter-list 'home)
+        (with-current-buffer "*scooter: home*"
+          (unwind-protect
+              (cl-flet ((face () (save-excursion
+                                   (goto-char (point-min))
+                                   (search-forward "#12")
+                                   (get-text-property (match-beginning 0) 'font-lock-face))))
+                (should (eq (face) 'scooter-link-open))
+                (with-timeout (10 (ert-fail "no redraw"))
+                  (while (not (eq (face) 'scooter-link-merged))
+                    (accept-process-output nil 0.1))))
+            (kill-buffer)))))))
+
 (ert-deftest scooter-test-list-details-fold-and-persist ()
   (scooter-test-with-list (list '((id . "conv-1") (title . "Topic") (owner . "me@x")))
     (goto-char (point-min))
@@ -644,6 +726,19 @@
                    (caar table))))
         (scooter-links 'home "c1" t))
       (should (equal (car kill-ring) "https://gh/pr/1")))))
+
+(ert-deftest scooter-test-links-completion-shows-states ()
+  (require 'scooter-conversation)
+  (scooter-test-with-requests
+      `(("GET /conversations/c1/links" (links ,(scooter-test--pr "merged"))))
+    (let ((kill-ring nil) (scooter-link-icons nil))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_p table &rest _)
+                   (should (equal (mapcar #'car table) '("Merged: github: Fix login")))
+                   (should (eq (get-text-property 0 'font-lock-face (caar table)) 'scooter-link-merged))
+                   (caar table))))
+        (scooter-links 'home "c1" t))
+      (should (equal (car kill-ring) "https://github.com/o/r/pull/12")))))
 
 (ert-deftest scooter-test-conversation-target-in-the-list ()
   (require 'scooter-conversation)

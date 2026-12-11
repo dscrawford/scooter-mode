@@ -33,6 +33,14 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   `z` suspend, `f` files viewer, `b` browser, `g` refresh, `?` menu.
   Shells are named `Scooter <slug>@<server>`; a new conversation's shell
   takes its slug after the turn in which the agent titles it.
+- A linked PR or MR shows its state, as the web UI's git icons do: open
+  green, draft grey, merged purple, closed red, with the state in its
+  tooltip. It shows in the Links column, a row's details, kanban cards and
+  `C-c s k`'s choices, and changes live when the forge reports a new state
+  (GitHub's webhooks record it; GitLab MRs have no state yet). With
+  [nerd-icons](https://github.com/rainstormstudio/nerd-icons.el) installed,
+  each label gets a git icon too; `I` in the list or board, or
+  `scooter-link-icons`, turns the icons off and leaves the colours.
 - Approvals render in the shell. The agent's questions become an
   agent-shell form (`scooter-agent-shell-forms`, on by default, turns on
   agent-shell's experimental forms in Scooter shells only; off, they
@@ -141,7 +149,9 @@ Each stage lists its cards in board order: status icon, title, High or
 Urgent, tags, the agent's note, who moved it last and what still blocks
 it. The icons of the cards waiting on you, working or failed roll up to
 the stage and board headings, so a folded stage still shows what is going
-on inside it. Boards, stages and cards fold like an outline: `TAB` folds the one at
+on inside it. A card lists its PRs and MRs in their state's colour, and a
+merged mark on a stage or board heading counts the cards whose PR has
+merged but that haven't reached the last stage. Boards, stages and cards fold like an outline: `TAB` folds the one at
 point, `M-2` folds everything to boards, `M-3` to stages and `M-4` shows
 every card; a card folds open to its description, blockers, links and URL.
 The boards start folded (`scooter-kanban-fold-boards`), and a fold stays as
