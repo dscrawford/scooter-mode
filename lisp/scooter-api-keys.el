@@ -175,7 +175,7 @@ Every `api-key' server on that host starts using it."
   "List your API keys on SERVER, to make or revoke one."
   (interactive (list (scooter-current-server current-prefix-arg)))
   (when (scooter-server-api-key-p server)
-    (user-error "Scooter[%s]: managing API keys needs cookie or OIDC sign-in; this server uses an API key (`scooter-auth-login' mints one with a browser session)"
+    (user-error "Scooter[%s]: Managing API keys: needs cookie or OIDC sign-in, not an API key (`scooter-auth-login' mints a key with a browser session)"
                 server))
   (let ((buf (get-buffer-create (format "*scooter-api-keys: %s*" server))))
     (with-current-buffer buf
