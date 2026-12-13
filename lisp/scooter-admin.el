@@ -75,7 +75,8 @@
 (defun scooter-admin--fetch (server)
   "Return SERVER's /roles reply, or a string saying why there is none."
   (condition-case err
-      (prog1 (scooter-request server "GET" "/roles")
+      (prog1 (progn (scooter-server-require-session server "The Admin Area")
+                    (scooter-request server "GET" "/roles"))
         (scooter-whoami server t))
     (scooter-http-error
      (let ((msg (error-message-string err)))

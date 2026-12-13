@@ -7,6 +7,7 @@
 (require 'scooter-conversation)
 (require 'scooter-kanban)
 (require 'scooter-tramp)
+(require 'scooter-admin)
 
 (setq auth-sources nil)
 
@@ -23,6 +24,11 @@
 (defun scooter-api-keys-test--refusal (form-fn)
   "Return the text of the `user-error' FORM-FN signals, as Emacs shows it."
   (error-message-string (should-error (funcall form-fn) :type 'user-error)))
+
+(ert-deftest scooter-api-keys-test-admin-says-why ()
+  (scooter-api-keys-test-on-key-server
+    (should (equal (scooter-admin--fetch 'home)
+                   "Scooter[home]: The Admin Area: needs cookie or OIDC sign-in, not an API key"))))
 
 ;;;; Which server, which URL
 
