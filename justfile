@@ -37,7 +37,7 @@ ert:
 # ERT tests via Cask against the latest MELPA dependencies (needs network).
 ert-melpa:
     cask install
-    cask exec ert-runner
+    cask exec ert-runner test/scooter-test.el test/scooter-kanban-test.el test/scooter-api-keys-test.el test/scooter-version-test.el
 
 # All unit tests, Go and Elisp.
 test-unit: test-go deps ert
