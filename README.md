@@ -387,7 +387,8 @@ the theme (Mermaid's dark theme, Graphviz in the default face's colour) and
 are cached under `scooter-diagram-cache-directory`. Scooter has no route
 that renders diagrams (the viewer draws them in the browser), so without the
 program, or in a text terminal, a diagram stays source, and its button says
-what to install. `scooter-diagram-mmdc-arguments` passes extra flags, e.g.
+what to install. `scooter-diagram-mmdc-program` and `scooter-diagram-dot-program`
+name the programs; `scooter-diagram-mmdc-arguments` passes extra flags, e.g.
 `("-p" "puppeteer.json")` where Chromium needs `--no-sandbox`.
 `scooter-agent-shell-diagrams` turns the buttons off. Generated images,
 JPEG from Gemini included, show inline in history and live runs.

@@ -66,8 +66,8 @@ E.g. (\"-p\" \"~/puppeteer.json\") where Chromium needs --no-sandbox."
 (defun scooter-diagram--install-hint (kind)
   "Return how to get the program that draws KIND."
   (if (eq kind 'mermaid)
-      "install the Mermaid CLI (npm i -g @mermaid-js/mermaid-cli) or set `scooter-diagram-mmdc-program'"
-    "install Graphviz or set `scooter-diagram-dot-program'"))
+      "npm i -g @mermaid-js/mermaid-cli"
+    "install Graphviz"))
 
 ;;;; Drawing
 
@@ -124,13 +124,14 @@ and a renderer that isn't installed fails at once."
     (cond
      ((file-exists-p out) (funcall callback out nil))
      ((not (executable-find program))
-      (funcall callback nil (format "%s isn't installed: %s" program
+      (funcall callback nil (format "%s isn't installed (%s)" program
                                     (scooter-diagram--install-hint kind))))
      (t
       (make-directory scooter-diagram-cache-directory t)
-      (let ((in (make-temp-file "scooter-diagram" nil (if (eq kind 'mermaid) ".mmd" ".dot") source))
+      (let ((in (make-temp-file "scooter-diagram" nil (if (eq kind 'mermaid) ".mmd" ".dot")))
             (tmp (make-temp-file "scooter-diagram" nil (concat "." (file-name-extension out))))
             (log (generate-new-buffer " *scooter-diagram*")))
+        (write-region source nil in nil 'silent)
         (make-process
          :name "scooter-diagram" :buffer log :noquery t :connection-type 'pipe
          :command (scooter-diagram--command kind in tmp)
@@ -175,7 +176,7 @@ and a renderer that isn't installed fails at once."
          (text (pcase (overlay-get ov 'scooter-diagram-state)
                  ('shown "◀ Show source")
                  ('rendering (format "… Drawing the %s diagram" (scooter-diagram--kind-name kind)))
-                 ('failed (format "⚠ %s; showing source (RET retries)"
+                 ('failed (format "⚠ Can't draw: %s.  Showing source; RET retries"
                                   (overlay-get ov 'scooter-diagram-error)))
                  (_ (format "▶ Draw this %s diagram" (scooter-diagram--kind-name kind)))))
          (failed (eq (overlay-get ov 'scooter-diagram-state) 'failed)))
@@ -210,7 +211,7 @@ VALUE is the image when shown, the reason when failed."
            (if file
                (scooter-diagram--set-state ov 'shown (scooter-diagram--image file))
              (scooter-diagram--set-state ov 'failed err)
-             (message "Scooter: can't draw this %s diagram, %s"
+             (message "Scooter: can't draw this %s diagram: %s"
                       (scooter-diagram--kind-name kind) err))))))))
 
 (defun scooter-diagram--at (pos)

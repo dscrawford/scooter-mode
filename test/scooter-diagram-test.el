@@ -149,9 +149,9 @@
           (scooter-diagram-toggle)
           (should (eq (overlay-get ov 'scooter-diagram-state) 'failed))
           (should-not (overlay-get ov 'display))
-          (should (string-match-p "scooter-no-such-mmdc isn't installed: install the Mermaid CLI"
+          (should (string-match-p "Can't draw: scooter-no-such-mmdc isn't installed (npm i -g @mermaid-js/mermaid-cli)"
                                   (scooter-diagram-test--label ov)))
-          (should (string-match-p "showing source" (scooter-diagram-test--label ov))))))))
+          (should (string-match-p "Showing source" (scooter-diagram-test--label ov))))))))
 
 (ert-deftest scooter-diagram-test-parse-error-shows-why ()
   (scooter-diagram-test--with "echo 'Error: syntax error in line 1 near x' >&2; exit 1"
