@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -262,7 +261,7 @@ func awsText(data json.RawMessage) (title, body string) {
 }
 
 // describe returns a permission dialog's title and markdown body; a kind
-// with no card here shows its raw data and points at approveURL.
+// with no card here shows its fields and points at approveURL.
 func describe(in interrupt, approveURL string) (title, body string) {
 	switch in.Metadata.Kind {
 	case "":
@@ -283,8 +282,12 @@ func describe(in interrupt, approveURL string) (title, body string) {
 		if title, body := handoffText(in.Metadata.Data); title != "" {
 			return title, body
 		}
+	case kindPermissionAsk:
+		if title, body := permissionAskText(in); title != "" {
+			return title, body
+		}
 	}
-	return in.Message, rawCard(in.Metadata.Kind, in.Metadata.Data, approveURL)
+	return genericCard(in, approveURL)
 }
 
 // commitsText renders a commit identity proposal.
@@ -467,27 +470,6 @@ func withoutAllows(opts []permissionOption) []permissionOption {
 		}
 	}
 	return out
-}
-
-// maxRawCard caps the raw data a card without a renderer shows.
-const maxRawCard = 4000
-
-// rawCard shows a request kind this bridge cannot draw.
-func rawCard(kind string, data json.RawMessage, approveURL string) string {
-	var pretty bytes.Buffer
-	if json.Indent(&pretty, data, "", "  ") != nil {
-		pretty.Reset()
-		pretty.Write(data)
-	}
-	raw := pretty.String()
-	if len(raw) > maxRawCard {
-		raw = raw[:maxRawCard] + "\n…"
-	}
-	note := "No Emacs card for `" + kind + "` requests; the web UI shows it in full"
-	if approveURL != "" {
-		note += ": " + approveURL
-	}
-	return note + ".\n\n```json\n" + raw + "\n```"
 }
 
 // prop is one schema property; orderedProps keeps the form's field order.
