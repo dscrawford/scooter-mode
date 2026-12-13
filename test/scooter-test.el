@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'scooter)
 (require 'scooter-admin)
+(require 'scooter-link)
 
 ;; Keep tests away from the user's auth-source files.
 (setq auth-sources nil)
@@ -377,12 +378,74 @@
     (cl-flet ((col (re) (goto-char (point-min)) (re-search-forward re) (goto-char (match-beginning 0)) (current-column)))
       (should (= (col "Model") (col "m1"))))))
 
+;;;; Link labels
+
+(defconst scooter-test--link-kinds
+  ;; Every (source . resourceType) chadac-me/scooter links, with its full
+  ;; and short label.  A kind added to `scooter-link-kinds' must be added
+  ;; here too, or `scooter-test-link-kinds-are-all-labelled' fails.
+  '((("github" . "pr") "GitHub PR #12: Fix login" "#12")
+    (("github" . "pull_request") "GitHub (ghe.corp.com) PR: o/r #7" "#7")
+    (("github" . "issue") "GitHub issue #3: Crash" "#3")
+    (("gitlab" . "mr") "GitLab MR !4: Bump" "!4")
+    (("gitlab" . "merge_request") "GitLab MR !5" "!5")
+    (("gitlab" . "issue") "GitLab issue #6: Flaky" "#6")
+    (("jira" . "issue") "Jira issue ABC-1" "ABC-1")
+    (("slack" . "thread") "Slack thread: #ops thread" "Slack")
+    (("atlassian-confluence" . "page") "Confluence page: Runbook" "Confluence"))
+  "Each link kind the server makes, its full label and its short one.")
+
+(defun scooter-test--fake-links ()
+  "The links test/fake-server.el serves, one of every kind."
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url))))
+      (append (alist-get 'links (scooter-request 'home "GET" "/conversations/c1/links")) nil))))
+
+(ert-deftest scooter-test-link-kinds-are-all-labelled ()
+  (should (equal (mapcar #'car scooter-link-kinds) (mapcar #'car scooter-test--link-kinds)))
+  (let ((scooter-link-icons nil)
+        (links (scooter-test--fake-links)))
+    (pcase-dolist (`(,kind ,full ,short) scooter-test--link-kinds)
+      (let ((link (seq-find (lambda (l) (equal (cons (alist-get 'source l) (alist-get 'resourceType l)) kind))
+                            links)))
+        (should link)
+        (should (assoc (car kind) scooter-link-sources))
+        (should (equal (scooter-link-label link) full))
+        (should (equal (scooter-link-label link t) short))))))
+
+(ert-deftest scooter-test-link-label-fallback ()
+  (let ((scooter-link-icons nil))
+    (should (equal (scooter-link-label '((source . "jenkins") (resourceType . "build_run")
+                                         (url . "https://ci.example/job/app/42/")))
+                   "Jenkins build run"))
+    (should (equal (scooter-link-label '((source . "spinnaker") (resourceType . "pipeline") (title . "deploy")) t)
+                   "Spinnaker"))
+    ;; The list's bare sources, from rows with no links.
+    (should (equal (scooter-link-label '((source . "jira"))) "Jira"))
+    (should (equal (scooter-link-label '((source . "github") (resourceType . "pr")
+                                         (url . "https://www.github.com/o/r/pull/1")))
+                   "GitHub PR #1"))))
+
+(ert-deftest scooter-test-link-icons ()
+  (let ((link '((source . "gitlab") (resourceType . "mr") (url . "https://gitlab.com/g/p/-/merge_requests/4"))))
+    (let ((scooter-link-icons nil))
+      (should-not (scooter-link-source-icon link)))
+    (if (locate-library "nerd-icons")
+        (should (string-suffix-p " !4" (scooter-link-label link t)))
+      (let* ((label (scooter-link-label link t 'scooter-list-link)))
+        (should (equal label "● !4"))
+        (should (equal (get-text-property 0 'font-lock-face label) '(:foreground "#FC6D26")))
+        (should (eq (get-text-property 2 'font-lock-face label) 'scooter-list-link))
+        (should (equal (get-text-property 2 'help-echo label) (alist-get 'url link))))
+      (should (eq (get-text-property 0 'font-lock-face (scooter-link-source-icon '((source . "jenkins")))) 'shadow)))))
+
 (ert-deftest scooter-test-list-link-labels ()
-  (should (equal (scooter-list--col-links
-                  '((links . [((source . "github") (url . "https://github.com/o/r/pull/12"))
-                              ((source . "slack"))])))
-                 "#12 slack"))
-  (should (equal (scooter-list--col-links '((sources "jira"))) "jira")))
+  (let ((scooter-link-icons nil))
+    (should (equal (scooter-list--col-links
+                    '((links . [((source . "github") (url . "https://github.com/o/r/pull/12"))
+                                ((source . "slack"))])))
+                   "#12 Slack"))
+    (should (equal (scooter-list--col-links '((sources "jira"))) "Jira"))))
 
 ;;;; PR and MR states on links
 
@@ -427,14 +490,14 @@
 (ert-deftest scooter-test-list-shows-link-states ()
   (let ((scooter-link-icons nil))
     (let ((cell (scooter-list--col-links `((links . [,(scooter-test--pr "merged") ((source . "slack"))])))))
-      (should (equal cell "#12 slack"))
+      (should (equal cell "#12 Slack"))
       (should (eq (get-text-property 0 'font-lock-face cell) 'scooter-link-merged))
       (should (eq (get-text-property 4 'font-lock-face cell) 'scooter-list-link)))
     (scooter-test-with-list (list `((id . "a") (title . "T") (links . [,(scooter-test--pr "closed")])))
       (goto-char (point-min))
       (search-forward "● T")
       (magit-section-show (magit-current-section))
-      (should (string-match-p "links +github +pull_request +#12 Closed: Fix login"
+      (should (string-match-p "links +GitHub +PR +#12 Closed: Fix login"
                               (buffer-substring-no-properties (point-min) (point-max)))))))
 
 (ert-deftest scooter-test-link-icons-key ()
@@ -445,6 +508,20 @@
     (with-temp-buffer
       (scooter-toggle-link-icons)
       (should-not scooter-link-icons))))
+
+(ert-deftest scooter-test-link-label-with-a-state ()
+  (let ((scooter-link-icons nil)
+        (pr (scooter-test--pr "merged")))
+    ;; The state's colour and tooltip win over the label's face and URL.
+    (let ((s (scooter-link-label pr t 'scooter-list-link)))
+      (should (equal s "#12"))
+      (should (eq (get-text-property 0 'font-lock-face s) 'scooter-link-merged))
+      (should (equal (get-text-property 0 'help-echo s) "Merged: Fix login")))
+    (should (equal (scooter-link-label pr) "Merged: GitHub PR #12: Fix login")))
+  ;; A broker auto-link says pr or mr, a webhook pull_request: all reviews.
+  (should (scooter-link-review-p '((source . "github") (resourceType . "pr"))))
+  (should (scooter-link-review-p '((source . "gitlab") (resourceType . "merge_request"))))
+  (should-not (scooter-link-review-p '((source . "github") (resourceType . "issue")))))
 
 (ert-deftest scooter-test-list-redraws-when-a-pr-state-changes ()
   ;; The fake server's PR is open, then merged, and its event stream
@@ -918,10 +995,11 @@
       '(("GET /conversations/c1/links"
          (links ((source . "github") (resourceType . "pull_request") (url . "https://gh/pr/1"))
                 ((source . "slack") (title . "no url")))))
-    (let ((kill-ring nil))
+    (let ((kill-ring nil)
+          (scooter-link-icons nil))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_p table &rest _)
-                   (should (equal (mapcar #'car table) '("github: pull request")))
+                   (should (equal (mapcar #'car table) '("GitHub (gh) PR")))
                    (caar table))))
         (scooter-links 'home "c1" t))
       (should (equal (car kill-ring) "https://gh/pr/1")))))
@@ -933,11 +1011,27 @@
     (let ((kill-ring nil) (scooter-link-icons nil))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_p table &rest _)
-                   (should (equal (mapcar #'car table) '("Merged: github: Fix login")))
+                   (should (equal (mapcar #'car table) '("Merged: GitHub PR #12: Fix login")))
                    (should (eq (get-text-property 0 'font-lock-face (caar table)) 'scooter-link-merged))
                    (caar table))))
         (scooter-links 'home "c1" t))
       (should (equal (car kill-ring) "https://github.com/o/r/pull/12")))))
+
+(ert-deftest scooter-test-links-offers-every-kind ()
+  (require 'scooter-conversation)
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url)))
+          (scooter-link-icons nil)
+          (offered nil))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_p table &rest _)
+                   (setq offered (mapcar #'car table))
+                   "Confluence page: Runbook"))
+                ((symbol-function 'browse-url) (lambda (u &rest _) (push u offered))))
+        (scooter-links 'home "c1"))
+      (should (equal (car offered) "https://x.atlassian.net/wiki/spaces/S/pages/9"))
+      (should (equal (cdr offered)
+                     (append (mapcar #'cadr scooter-test--link-kinds) '("Jenkins build run")))))))
 
 (ert-deftest scooter-test-conversation-target-in-the-list ()
   (require 'scooter-conversation)

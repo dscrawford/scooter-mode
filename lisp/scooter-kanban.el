@@ -459,10 +459,10 @@ Nil when there are none; the count and the stage are in the tooltip."
   (let ((seen nil) (out nil))
     (dolist (link (scooter-list--links conv))
       (when-let* (((scooter-link-review-p link))
-                  (label (scooter-list--link-label link))
+                  (label (scooter-link-label link t 'scooter-list-link))
                   ((not (member label seen))))
         (push label seen)
-        (push (scooter-link-decorate link label 'scooter-list-link) out)))
+        (push label out)))
     (and out (string-join (nreverse out) " "))))
 
 (defun scooter-kanban--heading (board card)
@@ -798,7 +798,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("R" "Rename board" scooter-kanban-rename-board)
     ("D" "Delete board" scooter-kanban-delete-board)
     ("g" "Refresh" scooter-kanban-refresh)
-    ("I" "PR icons on/off" scooter-toggle-link-icons)
+    ("I" "Link icons on/off" scooter-toggle-link-icons)
     ("S" "More Scooter commands" scooter-dispatch)]
    ["Skills and hooks"
     ("i" "New personal skill" scooter-kanban-new-user-skill)

@@ -14,6 +14,7 @@
 ;; one-shot when asked; c1's PR #12 is open, then merged on later reads.
 ;; POST /conversations/ID/messages ends a one-shot's run: it is deleted.
 ;; /conversations/events: one upsert.
+;; /conversations/c1/links: one link of every kind the server makes.
 ;; /conversations/c1/{grants,tail,approvals}: see `fake--grants-route'.
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
 ;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
@@ -33,6 +34,20 @@
           (links . [((source . "github") (resourceType . "pull_request") (url . "https://github.com/o/r/pull/12")
                      (title . "Fix login") (state . "open"))]))
         '((id . "0123456789") (status . "suspended") (lastReplyAt . 1))))
+
+(defconst fake--links
+  ;; As chadac-me/scooter makes them: broker auto-links (pr, mr, the
+  ;; Confluence page, Jira on the token path) and webhooks (the rest).
+  '(((source . "github") (resourceType . "pr") (url . "https://github.com/o/r/pull/12") (title . "Fix login"))
+    ((source . "github") (resourceType . "pull_request") (url . "https://ghe.corp.com/o/r/pull/7") (title . "o/r #7"))
+    ((source . "github") (resourceType . "issue") (url . "https://github.com/o/r/issues/3") (title . "Crash"))
+    ((source . "gitlab") (resourceType . "mr") (url . "https://gitlab.com/g/p/-/merge_requests/4") (title . "Bump"))
+    ((source . "gitlab") (resourceType . "merge_request") (url . "https://gitlab.com/g/p/-/merge_requests/5"))
+    ((source . "gitlab") (resourceType . "issue") (url . "https://gitlab.com/g/p/-/issues/6") (title . "Flaky"))
+    ((source . "jira") (resourceType . "issue") (url . "https://x.atlassian.net/browse/ABC-1") (title . "ABC-1"))
+    ((source . "slack") (resourceType . "thread") (url . "https://x.slack.com/archives/C1/p1") (title . "#ops thread"))
+    ((source . "atlassian-confluence") (resourceType . "page") (url . "https://x.atlassian.net/wiki/spaces/S/pages/9") (title . "Runbook"))
+    ((source . "jenkins") (resourceType . "build_run") (url . "https://ci.example/job/app/42/"))))
 
 (defvar fake--folders
   (list '((id . "starred") (name . "Starred") (kind . "starred") (locked . t) (position . 0))
@@ -200,6 +215,8 @@
       (when (= (cl-incf fake--list-reads) 2)
         (setf (alist-get 'state (aref (alist-get 'links (car fake--convs)) 0)) "merged"))
       (fake--ok conn (vconcat fake--convs)))
+     ((string-match-p "\\`GET /conversations/c1/links " head)
+      (fake--ok conn `((links . ,(vconcat fake--links)))))
      ((string-match-p "\\`POST /conversations " head)
       (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1)
                     ,@(and (eq (alist-get 'oneshot json) t) '((oneshot . t))))))

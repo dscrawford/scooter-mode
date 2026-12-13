@@ -241,7 +241,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
    ["List"
     ("c" "New (in the folder at point; C-u: one-shot)" scooter-list-new)
     ("g" "Refresh" scooter-list-refresh)
-    ("I" "PR icons on/off" scooter-toggle-link-icons)
+    ("I" "Link icons on/off" scooter-toggle-link-icons)
     ("O" "One-shots shown/hidden" scooter-list-toggle-oneshots)
     ("S" "More Scooter commands" scooter-dispatch)]])
 
@@ -383,13 +383,6 @@ The server has no flag for it, so this reads what a first send changes."
       (propertize model 'font-lock-face 'scooter-list-model)
     (propertize "(default)" 'font-lock-face 'scooter-list-dim)))
 
-(defun scooter-list--link-label (link)
-  "Short label for LINK: a PR or issue number, else its source."
-  (let ((url (or (alist-get 'url link) "")))
-    (if (string-match "/\\(?:pull\\|issues\\|merge_requests\\)/\\([0-9]+\\)" url)
-        (format "#%s" (match-string 1 url))
-      (alist-get 'source link))))
-
 (defun scooter-list--links (conv)
   "Return CONV's linked resources, from links or else bare sources."
   (or (append (alist-get 'links conv) nil)
@@ -397,15 +390,9 @@ The server has no flag for it, so this reads what a first send changes."
 
 (defun scooter-list--col-links (conv)
   "Links cell for CONV, each PR or MR in its state's colour."
-  (let ((seen nil))
-    (string-join
-     (delq nil (mapcar (lambda (link)
-                         (when-let* ((label (scooter-list--link-label link))
-                                     ((not (member label seen))))
-                           (push label seen)
-                           (scooter-link-decorate link label 'scooter-list-link)))
-                       (scooter-list--links conv)))
-     " ")))
+  (string-join (delete-dups (mapcar (lambda (l) (scooter-link-label l t 'scooter-list-link))
+                                    (scooter-list--links conv)))
+               " "))
 
 (defun scooter-list--col-owner (conv)
   "Owner cell for CONV, its user part when an email."
@@ -449,15 +436,15 @@ Insert nothing when the last field is empty."
                           " · "))
     (scooter-list--insert-detail "owner" (alist-get 'owner conv))
     (dolist (link (scooter-list--links conv))
-      (let ((short (scooter-list--link-label link))
-            (source (alist-get 'source link)))
+      (let ((number (scooter-link-number link))
+            (title (alist-get 'title link)))
         (scooter-list--insert-detail
-         label (or source "") (or (alist-get 'resourceType link) "")
-         (string-join (delq nil (list (and (not (equal short source))
-                                           (scooter-link-decorate link short 'scooter-list-link))
+         label (string-join (delq nil (list (scooter-link-source-icon link) (scooter-link-source-label link))) " ")
+         (or (scooter-link-kind link) "")
+         (string-join (delq nil (list (and number (not (equal number title))
+                                           (scooter-link-decorate link number 'scooter-list-link))
                                       (string-join (delq nil (list (scooter-link-state-label link)
-                                                                   (or (alist-get 'title link)
-                                                                       (alist-get 'url link))))
+                                                                   (or title (alist-get 'url link))))
                                                    ": ")))
                       " ")))
       (setq label ""))
