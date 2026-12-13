@@ -37,6 +37,7 @@
 (require 'transient)
 (require 'scooter-server)
 (require 'scooter-http)
+(require 'scooter-models)
 (require 'scooter-list)
 (require 'scooter-version)
 (require 'scooter-link)
@@ -50,6 +51,7 @@
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
 (autoload 'scooter-grants "scooter-grants" nil t)
+(declare-function scooter-set-model "scooter-conversation")
 (autoload 'scooter-kanban-edit-dispatch "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-description "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-at-point "scooter-kanban-edit" nil t)
@@ -747,6 +749,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "v" #'scooter-web-services
   "l" #'scooter-links
   "G" #'scooter-grants
+  "=" #'scooter-set-model
   "C-c C-b" #'scooter-sandbox
   "g" #'scooter-kanban-refresh
   "I" #'scooter-toggle-link-icons
@@ -789,6 +792,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("v" "Web services" scooter-web-services)
     ("l" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
+    ("=" "Model" scooter-set-model)
     ("b" "Browse" scooter-list-browse)]
    ["Board"
     ("c" "New conversation here (C-u: one-shot)" scooter-kanban-new)
@@ -1347,16 +1351,15 @@ leaves the board with its conversation when its first run ends."
   (let* ((board (scooter-kanban-board-at-point))
          (stage (scooter-kanban-stage-at-point board))
          (server (plist-get board :server))
-         (body (and (scooter-server-get server :model)
-                    `((model . ,(scooter-server-get server :model)))))
-         (id (alist-get 'id (if oneshot
-                                (progn
-                                  (scooter-oneshot-check server)
-                                  (unless (y-or-n-p "A one-shot card leaves the board, deleted with \
+         (id (scooter-models-create
+              server nil
+              (and oneshot
+                   (progn
+                     (scooter-oneshot-check server)
+                     (unless (y-or-n-p "A one-shot card leaves the board, deleted with \
 its conversation, when its first run ends.  Make one? ")
-                                    (user-error "No card made"))
-                                  (scooter-oneshot-create server body))
-                              (scooter-request server "POST" "/conversations" body)))))
+                       (user-error "No card made"))
+                     t)))))
     (scooter-kanban--file board stage id)
     (scooter-kanban--after-change server id)
     (scooter-kanban-show-conversation server id t "New conversation")))

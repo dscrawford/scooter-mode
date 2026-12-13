@@ -113,6 +113,8 @@ Example:
     ("/web-services" . "Web services")
     ("\\`/conversations/[^/]+/links" . "Links")
     ("\\`/conversations/[^/]+/visibility" . "Changing visibility")
+    ("\\`/conversations/[^/]+/model\\'" . "Switching models")
+    ("\\`/remote-agent/" . "BYO Claude")
     ("\\`/conversations/[^/]+/resume" . "Resuming a sandbox")
     ("\\`/sandbox-sizes\\|\\`/conversations/[^/]+/\\(?:resources\\|ready\\|size\\|restart\\|compact\\)"
      . "Sandbox controls"))

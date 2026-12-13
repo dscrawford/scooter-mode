@@ -46,6 +46,20 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   but never sent shows as "New conversation (draft)". `F` switches to the
   flat table (`scooter-list-view`). When the sign-in can't see which
   folder holds what (an API key), the list shows the table.
+- Models: `=` in the list or board, `C-c s =` anywhere, or agent-shell's
+  `C-c C-v` in a Scooter shell (`scooter-set-model`) picks the
+  conversation's model, as the web picker does. The pick is saved on the
+  conversation at once, with no message sent, so the web UI shows it
+  straight away. The first choice, `Default (claude-…, goose)`, names the
+  model a run really uses when none is picked; the rest are grouped by
+  provider (BYO Claude, GitHub Copilot, Claude Code, goose) with the
+  server's hints, and BYO Claude's models are unavailable, with the reason,
+  while your container is offline. The list's Model column shows a
+  conversation's pick, or the default it runs on, dimmed. `C-u C-c s c`
+  (`scooter-new`) asks for the server and a model from the same picker; a
+  server's `:model` in `scooter-servers` still sets the model for
+  conversations started without a pick, and the list's default column. A server older than the switch route
+  takes the pick with the shell's next message instead.
 - A linked PR or MR shows its state, as the web UI's git icons do: open
   green, draft grey, merged purple, closed red, with the state in its
   tooltip. It shows in the Links column, a row's details, kanban cards and
@@ -419,9 +433,13 @@ conversations in the web sidebar's order (starred, then most recently active),
 with their status, star, visibility and linked sources under `_meta.scooter`;
 `session/resume` attaches without replaying history, and `session/close` stops
 following a conversation. Sessions offer a `model` config option from the
-server's `/models`; once you pick one, prompts go through `/agui` with
-`X-Agent-Model`, as the web UI sends them (the conversation's own model needs
-no pick and keeps `/messages`). Image prompts (png, jpeg, gif, webp, up to 5 MB) go
+server's `/models`: `Default (<model>, <provider>)` first, the model a run
+uses when none is picked, then the models grouped by provider, BYO Claude's
+marked unavailable while its container is offline. A pick is saved with
+`PATCH /conversations/<id>/model`, no prompt sent; a server without that route
+gets it as `X-Agent-Model` on the next prompt through `/agui`. After each turn
+the option is re-read, and a changed default arrives as a
+`config_option_update`. Image prompts (png, jpeg, gif, webp, up to 5 MB) go
 through `/agui` too, and images in history and live runs (yours, the agent's,
 and tool results') are fetched from the conversation's assets and inlined. A run
 started elsewhere (the web UI, a webhook, a schedule) arrives as a
