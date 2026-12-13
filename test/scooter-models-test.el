@@ -38,6 +38,7 @@
     (cl-letf (((symbol-function 'completing-read)
                (lambda (_prompt table &rest _)
                  (let ((md (cdr (funcall table "" nil 'metadata))))
+                   (should (eq (alist-get 'display-sort-function md) #'identity))
                    (dolist (c (scooter-models-choices scooter-models-test--catalog))
                      (push (funcall (alist-get 'group-function md) (car c) nil) groups)
                      (push (funcall (alist-get 'annotation-function md) (car c)) notes)))

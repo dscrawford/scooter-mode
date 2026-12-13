@@ -96,6 +96,8 @@ refused with its reason."
          (table (lambda (string pred action)
                   (if (eq action 'metadata)
                       `(metadata
+                        (display-sort-function . identity)
+                        (cycle-sort-function . identity)
                         (group-function
                          . ,(lambda (label transform)
                               (if transform label
