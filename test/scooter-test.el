@@ -260,6 +260,31 @@
             (should (eq agent-shell-elicitation--experimental-feature-enabled on)))))
       (should-not (default-value 'agent-shell-elicitation--experimental-feature-enabled)))))
 
+(ert-deftest scooter-test-checklist-form-reads-as-multi-selects ()
+  ;; The bridge's ask_checklist form, verbatim from its wire format.
+  (require 'agent-shell-elicitation)
+  (let* ((schema (json-parse-string
+                  (concat "{\"properties\":{"
+                          "\"group_0\":{\"default\":[\"a\"],\"items\":{\"anyOf\":["
+                          "{\"const\":\"a\",\"description\":\"entry point\",\"title\":\"scooter.el\"},"
+                          "{\"const\":\"b\",\"title\":\"scooter-list.el\"}]},"
+                          "\"title\":\"Lisp\",\"type\":\"array\"},"
+                          "\"group_1\":{\"default\":[],\"items\":{\"anyOf\":["
+                          "{\"const\":\"c\",\"title\":\"README.md\"}]},"
+                          "\"title\":\"More items\",\"type\":\"array\"},"
+                          "\"note\":{\"title\":\"A note for the agent\",\"type\":\"string\"}},"
+                          "\"required\":[],\"type\":\"object\"}")
+                  :object-type 'alist :null-object nil :false-object nil))
+         (fields (agent-shell-elicitation--parse-schema :requested-schema schema)))
+    (should (equal (mapcar (lambda (f) (map-elt f :key)) fields) '("group_0" "group_1" "note")))
+    (should (equal (mapcar (lambda (f) (map-elt f :type)) fields) '(multi-select multi-select string)))
+    (should (equal (map-elt (car fields) :default) '("a")))
+    (should-not (map-elt (cadr fields) :default))
+    (should (equal (map-elt (cadr fields) :title) "More items"))
+    (should (equal (mapcar (lambda (o) (map-elt o :title)) (map-elt (car fields) :options))
+                   '("scooter.el" "scooter-list.el")))
+    (should-not (seq-some (lambda (f) (map-elt f :required)) fields))))
+
 (ert-deftest scooter-test-install-verifies-and-writes ()
   (let* ((bin (unibyte-string 0 127 128 255 10 13))
          (asset (concat "scooter-" (scooter-install--platform)))

@@ -59,9 +59,17 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
   agent-shell form (`scooter-agent-shell-forms`, on by default, turns on
   agent-shell's experimental forms in Scooter shells only; off, they
   point at the web UI). AWS access requests show the account, risk,
-  policy and approvals still needed above Approve/Deny. Commit identity proposals
-  show the identity; kinds with no card here show their raw data and the
-  web UI link. A request answered in the web UI is withdrawn from the shell.
+  policy and approvals still needed above Approve/Deny. Databricks
+  workspace requests show the workspace, the access level and what it
+  covers, how long it lasts and the call the agent tried; handoffs show the
+  new conversation's title, model, folder and brief; commit identity
+  proposals show the identity. A checklist (`ask_checklist`) becomes a form
+  with one multi-select per group, ticked as the agent left them, and a note.
+  Settings and tour cards, which work the web UI itself, point there. When
+  Scooter says you can't approve a request (it waits on someone with a
+  role, or you already approved it), the shell says why and offers only
+  Deny. Kinds with no card here show their raw data and the web UI link. A
+  request answered in the web UI is withdrawn from the shell.
 - `C-c s b` (`scooter-sandbox`) shows the conversation's sandbox (status,
   size, visibility) and resizes, suspends or resumes, restarts, compacts,
   renames, stars or changes its visibility; `C-c s w` opens, copies, starts
