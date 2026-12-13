@@ -372,6 +372,26 @@ must be on your `PATH`. Before each connect Emacs writes the conversation id
 and current auth headers to a 0600 file under `scooter-tramp-directory`, next
 to the client key.
 
+### Diagrams
+
+Scooter's file viewer draws Mermaid and Graphviz diagrams; Emacs draws them
+with your own `mmdc` ([Mermaid CLI](https://github.com/mermaid-js/mermaid-cli))
+and `dot` ([Graphviz](https://graphviz.org)). In a Scooter shell, each
+fenced `mermaid`, `dot` or `graphviz` block gets a button above it: `RET` or
+a click on it (or `RET`, `C-c C-g` or `C-c s d` in the block) swaps the
+source for the picture and back. Opening a `.mmd`, `.mermaid`, `.dot` or
+`.gv` file in a sandbox turns on `scooter-diagram-file-mode`, where `C-c C-g`
+previews the whole file; an edit drops the preview. Set
+`scooter-diagram-offer-in-files` to `t` for local files too. Drawings follow
+the theme (Mermaid's dark theme, Graphviz in the default face's colour) and
+are cached under `scooter-diagram-cache-directory`. Scooter has no route
+that renders diagrams (the viewer draws them in the browser), so without the
+program, or in a text terminal, a diagram stays source, and its button says
+what to install. `scooter-diagram-mmdc-arguments` passes extra flags, e.g.
+`("-p" "puppeteer.json")` where Chromium needs `--no-sandbox`.
+`scooter-agent-shell-diagrams` turns the buttons off. Generated images,
+JPEG from Gemini included, show inline in history and live runs.
+
 ## `scooter tunnel`
 
 `scooter tunnel --server URL --conversation ID --headers-command CMD` pipes

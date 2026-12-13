@@ -23,6 +23,7 @@
 (require 'scooter-install)
 (require 'scooter-list)
 (require 'scooter-oneshot)
+(require 'scooter-diagram)
 
 (declare-function agent-shell-make-agent-config "agent-shell")
 (declare-function agent-shell-start "agent-shell")
@@ -380,6 +381,19 @@ line they name.
     (scooter-agent-shell-files-mode 1)))
 
 (add-hook 'agent-shell-mode-hook #'scooter-agent-shell--enable-files)
+
+(defcustom scooter-agent-shell-diagrams t
+  "Non-nil gives diagrams in Scooter shells a button that draws them.
+See `scooter-diagram-shell-mode'."
+  :type 'boolean
+  :group 'scooter)
+
+(defun scooter-agent-shell--enable-diagrams ()
+  "Turn on `scooter-diagram-shell-mode' in Scooter shells."
+  (when (and scooter-agent-shell-diagrams (scooter-agent-shell--server))
+    (scooter-diagram-shell-mode 1)))
+
+(add-hook 'agent-shell-mode-hook #'scooter-agent-shell--enable-diagrams)
 
 ;;;###autoload
 (defun scooter-agent-shell-register ()
