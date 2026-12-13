@@ -38,6 +38,7 @@
 (require 'scooter-server)
 (require 'scooter-http)
 (require 'scooter-list)
+(require 'scooter-version)
 (require 'scooter-link)
 (require 'scooter-agent-shell)
 (require 'scooter)
@@ -255,10 +256,11 @@ server has no such route.")
 (defun scooter-kanban--fetch (server)
   "Return SERVER's boards, or an error string."
   (condition-case err
-      (scooter-kanban--boards server)
+      (prog1 (scooter-kanban--boards server)
+        (scooter-server-version server))
     (scooter-http-error
-     (if (string-match-p ": 404 " (error-message-string err))
-         "kanban is not enabled on this server"
+     (if (scooter-version-404-p err)
+         (scooter-version-missing server "/contrib-api/kanban/boards")
        (error-message-string err)))
     (error (error-message-string err))))
 
@@ -671,6 +673,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
           (magit-insert-heading
             (propertize (format "%s" server) 'font-lock-face 'scooter-list-server)
             (propertize (format "  %s" (scooter-server-url server)) 'font-lock-face 'scooter-list-dim)
+            (propertize (scooter-version-label server) 'font-lock-face 'scooter-list-dim)
             (propertize (scooter-whoami-label server) 'font-lock-face 'scooter-list-dim)
             (propertize (if (stringp boards) "" (format "  %d board%s" (length boards)
                                                         (if (= (length boards) 1) "" "s")))

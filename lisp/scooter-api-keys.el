@@ -21,6 +21,7 @@
 (require 'scooter-server)
 (require 'scooter-http)
 (require 'scooter-auth)
+(require 'scooter-version)
 
 (defconst scooter-api-keys--path "/contrib-api/apikeys/keys"
   "Where Scooter lists, makes and revokes the signed-in user's keys.")
@@ -51,8 +52,8 @@ COOKIE is as in `scooter-api-keys--call'."
   (condition-case err
       (scooter-api-keys--call server "GET" "" nil cookie)
     (scooter-http-error
-     (if (string-match-p ": 404 " (error-message-string err))
-         (user-error "Scooter[%s]: API keys are not enabled on this server" server)
+     (if (scooter-version-404-p err)
+         (user-error "Scooter[%s]: %s" server (scooter-version-missing server "/contrib-api/apikeys/keys"))
        (signal (car err) (cdr err))))))
 
 (defun scooter-api-keys-create (server name &optional read-only days cookie)

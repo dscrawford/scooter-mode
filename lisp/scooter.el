@@ -34,6 +34,7 @@
 (autoload 'scooter-api-keys "scooter-api-keys" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 (autoload 'scooter-admin "scooter-admin" nil t)
+(autoload 'scooter-about "scooter-version" nil t)
 
 (declare-function agent-shell-start "agent-shell")
 
@@ -162,7 +163,8 @@ With nothing cached, asks the current server once, never signing in."
     ("B" "Browser sign-in" scooter-auth-browser-login)
     ("C" "Set cookie" scooter-auth-set-cookie)
     ("P" "Personal API keys" scooter-api-keys)
-    ("F" "Forget credentials" scooter-auth-forget)]
+    ("F" "Forget credentials" scooter-auth-forget)
+    ("v" "Versions" scooter-about)]
    ["Admin"
     :if scooter-admin-available-p
     ("A" "Roles and members" scooter-admin)]])
@@ -184,7 +186,8 @@ With nothing cached, asks the current server once, never signing in."
   "w" #'scooter-web-services
   "k" #'scooter-links
   "A" #'scooter-admin
-  "P" #'scooter-api-keys)
+  "P" #'scooter-api-keys
+  "v" #'scooter-about)
 
 (provide 'scooter)
 ;;; scooter.el ends here

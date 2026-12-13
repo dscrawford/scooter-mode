@@ -78,6 +78,7 @@
   `(let ((scooter-servers '((home :url "https://s.example")))
          (scooter-kanban-test--calls nil)
          (scooter-whoami--cache (make-hash-table :test #'eq))
+         (scooter-version--cache (let ((h (make-hash-table :test #'eq))) (puthash 'home "1.6.0" h) h))
          (scooter-kanban-fold-boards scooter-kanban-test--fold-boards)
          (scooter-kanban-fold-last-stage nil))
      (cl-letf (((symbol-function 'scooter-request)
@@ -105,7 +106,7 @@
 (ert-deftest scooter-kanban-test-renders-stages-and-cards ()
   (scooter-kanban-test-with-board
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "^home  https://s.example  me@x.com · admin  1 board$" text))
+      (should (string-match-p "^home  https://s.example  v1.6.0  me@x.com · admin  1 board$" text))
       ;; A card's status rolls up to its stage and board: one waiting, one working.
       (should (string-match-p "^Work  5 cards  ! ●$" text))
       (should-not (string-match-p "gone\\|Unfiled\\|Subagent" text))
@@ -319,7 +320,8 @@
   (let ((scooter-servers '((home :url "https://s.example"))))
     (cl-letf (((symbol-function 'scooter-request)
                (lambda (&rest _) (signal 'scooter-http-error '("GET /contrib-api/kanban/boards: 404 {}")))))
-      (should (equal (scooter-kanban--fetch 'home) "kanban is not enabled on this server")))))
+      (should (equal (scooter-kanban--fetch 'home)
+                     "The kanban board needs the `kanban' contrib, which home doesn't enable")))))
 
 (ert-deftest scooter-kanban-test-hidden-buffer-refreshes-when-shown ()
   (scooter-kanban-test-with-board

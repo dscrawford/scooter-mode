@@ -24,6 +24,7 @@
 (require 'scooter-server)
 (require 'scooter-http)
 (require 'scooter-link)
+(require 'scooter-version)
 (require 'transient)
 (require 'url-util)
 
@@ -254,7 +255,8 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
       (prog1 (cl-sort (seq-remove (lambda (c) (alist-get 'parentId c))
                                   (scooter-request server "GET" "/conversations"))
                       #'> :key (lambda (c) (or (alist-get 'lastActivityAt c) 0)))
-        (scooter-whoami server t))
+        (scooter-whoami server t)
+        (scooter-server-version server))
     (error (error-message-string err))))
 
 (defconst scooter-list--columns
@@ -651,6 +653,7 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
       (magit-insert-heading
         (propertize (format "%s" server) 'font-lock-face 'scooter-list-server)
         (propertize (format "  %s" (scooter-server-url server)) 'font-lock-face 'scooter-list-dim)
+        (propertize (scooter-version-label server) 'font-lock-face 'scooter-list-dim)
         (propertize (scooter-whoami-label server) 'font-lock-face 'scooter-list-dim)
         (propertize (if (stringp convs) "  unreachable"
                       (format "  %d conversation%s" (length convs) (if (= (length convs) 1) "" "s")))
