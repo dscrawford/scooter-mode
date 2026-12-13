@@ -298,6 +298,26 @@ server's known users; `k` removes the member at point. Members set in
 the Admin Area in the browser, and `g` refreshes. A server that isn't
 yours to administer says so instead of listing roles.
 
+### Versions
+
+`scooter-list` and `scooter-kanban` show each server's Scooter release
+after its URL (`home  https://scooter.example.org  v1.6.0  …`). The
+release comes from the server's `/version.json`, read once a session
+with your sign-in. Servers without chadac-me/scooter#1601 don't publish it, and an API key can't read it,
+so those headings show none. `C-c s v` (`scooter-about`, `v` in
+`C-c s s`) lists scooter-mode's version and the Scooter release it was
+last synced against, what `scooter version` (the bridge) prints, and
+each server's release, linked to its source on GitHub. `g` there reads
+the servers again.
+
+scooter-mode warns once a session when a server is two or more minor
+releases, or a major release, past the one it was synced against, and
+links Scooter's changelog: features newer than that may be missing here.
+When a server lacks a route, the message names the feature and what
+provides it: a contrib the server doesn't enable, such as `kanban` or
+`apikeys`, or the Scooter release that added it, such as v1.6.0 for the
+Admin Area.
+
 ### Sandbox files over Tramp
 
 `C-c s f` (`scooter-find-file`) opens a file in a conversation's sandbox:

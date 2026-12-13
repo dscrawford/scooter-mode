@@ -22,6 +22,7 @@
 (require 'scooter-server)
 (require 'scooter-http)
 (require 'scooter-list)
+(require 'scooter-version)
 
 (autoload 'scooter-dispatch "scooter" nil t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
@@ -82,7 +83,7 @@
      (let ((msg (error-message-string err)))
        (cond ((string-match-p ": 403 " msg) "Admins only: you are not in this server's admin role.")
              ((string-match-p ": 501 " msg) "Roles are not configured on this server.")
-             ((string-match-p ": 404 " msg) "This server has no Admin Area.")
+             ((string-match-p ": 404 " msg) (concat (scooter-version-missing server "/roles") "."))
              (t msg))))
     (error (error-message-string err))))
 
