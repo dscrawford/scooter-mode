@@ -4,15 +4,23 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // Request kinds Scooter's contribs attach to an interrupt's metadata.
 const (
-	kindQuestions = "ask-user.questions"
-	kindAWS       = "aws.permissions"
-	kindCommits   = "commits.identity"
+	kindQuestions  = "ask-user.questions"
+	kindAWS        = "aws.permissions"
+	kindCommits    = "commits.identity"
+	kindChecklist  = "ask-user.checklist"
+	kindDatabricks = "databricks.grant"
+	kindHandoff    = "handoff.spawn"
 )
+
+// webOnly are kinds whose card works the web UI itself (a settings tab, a
+// coachmark), so the shell points there instead of asking.
+var webOnly = map[string]bool{"settings.show": true, "tour.highlight": true}
 
 // question is one of Claude's AskUserQuestion questions.
 type question struct {
@@ -267,6 +275,14 @@ func describe(in interrupt, approveURL string) (title, body string) {
 		if title, body := commitsText(in.Metadata.Data); title != "" {
 			return title, body
 		}
+	case kindDatabricks:
+		if title, body := databricksText(in.Metadata.Data, in.Message); title != "" {
+			return title, body
+		}
+	case kindHandoff:
+		if title, body := handoffText(in.Metadata.Data); title != "" {
+			return title, body
+		}
 	}
 	return in.Message, rawCard(in.Metadata.Kind, in.Metadata.Data, approveURL)
 }
@@ -278,6 +294,179 @@ func commitsText(data json.RawMessage) (title, body string) {
 		return "", ""
 	}
 	return "Use this commit identity?", fmt.Sprintf("`%s <%s>`\n\nApproving withdraws other agents' proposals.", p.Name, p.Email)
+}
+
+// grantSpan finds how long a grant lasts in its card's message.
+var grantSpan = regexp.MustCompile(` for ([0-9.]+ hours?)\?`)
+
+// databricksText renders a request for workspace access; msg names how long.
+func databricksText(data json.RawMessage, msg string) (title, body string) {
+	var a struct{ Workspace, Level, Method, Path string }
+	if json.Unmarshal(data, &a) != nil || a.Workspace == "" || a.Level == "" {
+		return "", ""
+	}
+	covers := "GET and HEAD only"
+	if a.Level != "read" {
+		covers = "any method, including SQL and job runs"
+	}
+	title = fmt.Sprintf("Databricks %s access to %s", a.Level, a.Workspace)
+	body = fmt.Sprintf("**Workspace:** `%s`\n\n**Access:** %s: %s", a.Workspace, a.Level, covers)
+	if m := grantSpan.FindStringSubmatch(msg); m != nil {
+		body += "\n\n**For:** " + m[1] + ", this conversation only"
+	}
+	if a.Path != "" {
+		body += fmt.Sprintf("\n\n**It tried:** `%s %s`", a.Method, a.Path)
+	}
+	return title, body
+}
+
+// handoffText renders a request to start a new conversation from a brief.
+func handoffText(data json.RawMessage) (title, body string) {
+	var s struct {
+		Brief, Title, Model string
+		Folder              *string
+	}
+	if json.Unmarshal(data, &s) != nil || s.Brief == "" {
+		return "", ""
+	}
+	title = "Hand off to a new conversation"
+	if s.Title != "" {
+		title += ": " + s.Title
+	}
+	model := s.Model
+	if model == "" {
+		model = "the default"
+	}
+	body = "**Model:** " + model
+	if s.Folder != nil && *s.Folder != "" {
+		body += "\n\n**Folder:** " + *s.Folder
+	}
+	return title, body + "\n\n**Brief**\n\n" + s.Brief
+}
+
+// checklist is ask_checklist's long list to tick from.
+type checklist struct {
+	Question string `json:"question"`
+	Groups   []struct {
+		Label string `json:"label"`
+		Items []struct {
+			ID          string `json:"id"`
+			Label       string `json:"label"`
+			Description string `json:"description"`
+			Checked     bool   `json:"checked"`
+		} `json:"items"`
+	} `json:"groups"`
+}
+
+// checklistOf returns the request's checklist, or nil.
+func checklistOf(data json.RawMessage) *checklist {
+	var c checklist
+	if json.Unmarshal(data, &c) != nil || len(c.Groups) == 0 {
+		return nil
+	}
+	return &c
+}
+
+func groupKey(i int) string { return fmt.Sprintf("group_%d", i) }
+
+// checklistNote is the form's free-text field, as the web card's note.
+const checklistNote = "note"
+
+// checklistSchema asks the checklist as a form: a multi-select per group,
+// ticked as the agent left them, then the note.
+func checklistSchema(c *checklist) map[string]any {
+	props := orderedProps{}
+	for i, g := range c.Groups {
+		var opts []any
+		ticked := []string{}
+		for _, it := range g.Items {
+			opt := map[string]any{"const": it.ID, "title": it.Label}
+			if it.Description != "" {
+				opt["description"] = it.Description
+			}
+			opts = append(opts, opt)
+			if it.Checked {
+				ticked = append(ticked, it.ID)
+			}
+		}
+		// agent-shell heads an untitled field with its key, so an unnamed group gets a plain one.
+		title := g.Label
+		if title == "" && i == 0 {
+			title = "Items"
+		} else if title == "" {
+			title = "More items"
+		}
+		props = append(props, prop{groupKey(i), map[string]any{
+			"type": "array", "title": title, "items": map[string]any{"anyOf": opts}, "default": ticked,
+		}})
+	}
+	props = append(props, prop{checklistNote, map[string]any{"type": "string", "title": "A note for the agent"}})
+	return map[string]any{"type": "object", "properties": props, "required": []string{}}
+}
+
+// checklistResult is the web card's {chosen, note}: the ticked ids in the
+// checklist's order.
+func checklistResult(c *checklist, content map[string]any) map[string]any {
+	picked := map[string]bool{}
+	for i := range c.Groups {
+		ids, _ := content[groupKey(i)].([]any)
+		for _, id := range ids {
+			if s, ok := id.(string); ok {
+				picked[s] = true
+			}
+		}
+	}
+	chosen := []string{}
+	for _, g := range c.Groups {
+		for _, it := range g.Items {
+			if picked[it.ID] {
+				chosen = append(chosen, it.ID)
+			}
+		}
+	}
+	note, _ := content[checklistNote].(string)
+	return map[string]any{"chosen": chosen, "note": strings.TrimSpace(note)}
+}
+
+// approvalCheck is Scooter's can-approve answer for this user.
+type approvalCheck struct {
+	CanApprove *bool  `json:"canApprove"`
+	Pending    *bool  `json:"pending"`
+	Reason     string `json:"reason"`
+}
+
+// gone reports a request Scooter no longer has.
+func (a approvalCheck) gone() bool {
+	return (a.Pending != nil && !*a.Pending) || a.Reason == "not_pending"
+}
+
+// blocked reports an explicit no.
+func (a approvalCheck) blocked() bool { return a.CanApprove != nil && !*a.CanApprove }
+
+// why explains a no, or a check that failed, as the web UI does.
+func (a approvalCheck) why() string {
+	switch {
+	case a.Reason == "error":
+		return "Scooter couldn't check whether you may approve this; it decides when you answer."
+	case !a.blocked():
+		return ""
+	case a.Reason == "already_approved":
+		return "You already approved this. It is waiting on other approvers."
+	default:
+		return "You can't approve this: it needs the conversation's owner or someone with the role it asks for."
+	}
+}
+
+// withoutAllows is opts less the options that approve, which a blocked
+// user may not press; refusing stays open.
+func withoutAllows(opts []permissionOption) []permissionOption {
+	var out []permissionOption
+	for _, o := range opts {
+		if !strings.HasPrefix(o.Kind, "allow") {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // maxRawCard caps the raw data a card without a renderer shows.

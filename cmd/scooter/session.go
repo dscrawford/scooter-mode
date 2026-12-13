@@ -206,19 +206,50 @@ func (s *session) askLocked(ctx context.Context, in interrupt) {
 	s.asked[in.ID] = true
 	qs := questionsOf(in.Metadata.Data)
 	isQuestions := in.Metadata.Kind == kindQuestions && len(qs) > 0
+	var list *checklist
+	if in.Metadata.Kind == kindChecklist {
+		list = checklistOf(in.Metadata.Data)
+	}
 	switch {
-	case s.noAnswer || (isQuestions && !s.forms):
+	case s.noAnswer || webOnly[in.Metadata.Kind] || ((isQuestions || list != nil) && !s.forms):
 		s.pointAtWebUI(in, qs)
 	case isQuestions:
 		go s.askForm(ctx, in, qs)
+	case list != nil:
+		go s.askChecklist(ctx, in, list)
 	default:
 		go s.askPermission(ctx, in)
 	}
 }
 
+// checkApproval asks Scooter whether this user may approve in; a request
+// no contrib owns needs no check.
+func (s *session) checkApproval(ctx context.Context, in interrupt) approvalCheck {
+	var a approvalCheck
+	if in.Metadata.Contrib == "" {
+		return a
+	}
+	rid := in.Metadata.RequestID
+	if rid == "" {
+		rid = in.ID
+	}
+	path := s.path("/approvals/" + url.PathEscape(in.Metadata.Contrib) + "/" + url.PathEscape(rid) + "/can-approve")
+	if err := s.c.call(ctx, "GET", path, nil, &a); err != nil {
+		log.Printf("session %s: can-approve %s: %v", s.id, rid, err)
+		return approvalCheck{Reason: "error"}
+	}
+	return a
+}
+
+// noteBlocked shows a request this user may not answer at all.
+func (s *session) noteBlocked(in interrupt, a approvalCheck) {
+	note := "\n\n> Waiting for approval: " + strings.ReplaceAll(in.Message, "\n", "\n> ") + "\n>\n> " + a.why()
+	s.out.notify("session/update", map[string]any{"sessionId": s.id, "update": textChunk("agent_message_chunk", note+"\n")})
+}
+
 // pointAtWebUI shows a request this client can't answer; qs may be nil.
 func (s *session) pointAtWebUI(in interrupt, qs []question) {
-	note := "\n\n> Waiting for approval: " + in.Message + ". Answer it"
+	note := "\n\n> Waiting for approval: " + strings.ReplaceAll(strings.TrimSpace(in.Message), "\n", "\n> ") + "\n>\n> Answer it"
 	if len(qs) > 0 {
 		note = "\n\n> The agent asks:" + strings.ReplaceAll(questionsText(qs), "\n", "\n> ") + "\n>\n> Answer it"
 	}
@@ -235,7 +266,21 @@ func (s *session) askPermission(ctx context.Context, in interrupt) {
 	if toolCallID == "" {
 		toolCallID = in.ID
 	}
+	check := s.checkApproval(ctx, in)
+	if check.gone() {
+		return
+	}
+	options := in.Metadata.Options
+	if check.blocked() {
+		if options = withoutAllows(options); len(options) == 0 {
+			s.noteBlocked(in, check)
+			return
+		}
+	}
 	title, body := describe(in, s.approveURL)
+	if why := check.why(); why != "" {
+		body = strings.TrimSpace(body + "\n\n**" + why + "**")
+	}
 	call := map[string]any{"toolCallId": toolCallID, "title": title}
 	if body != "" {
 		call["content"] = []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": body}}}
@@ -249,7 +294,7 @@ func (s *session) askPermission(ctx context.Context, in interrupt) {
 	still, err := s.askClient(ctx, in, "session/request_permission", map[string]any{
 		"sessionId": s.id,
 		"toolCall":  call,
-		"options":   in.Metadata.Options,
+		"options":   options,
 	}, &res)
 	if !still || err != nil || res.Outcome.Outcome != "selected" {
 		return
@@ -294,6 +339,48 @@ func (s *session) askForm(ctx context.Context, in interrupt, qs []question) {
 		optionID = in.Metadata.Options[0].OptionID
 	}
 	s.answer(ctx, in, optionID, map[string]any{"answers": answers})
+}
+
+// askChecklist asks ask_checklist's list as an ACP form.
+func (s *session) askChecklist(ctx context.Context, in interrupt, list *checklist) {
+	check := s.checkApproval(ctx, in)
+	if check.gone() {
+		return
+	}
+	if check.blocked() {
+		s.noteBlocked(in, check)
+		return
+	}
+	var res struct {
+		Action  string         `json:"action"`
+		Content map[string]any `json:"content"`
+	}
+	params := map[string]any{
+		"sessionId":       s.id,
+		"mode":            "form",
+		"message":         in.Message,
+		"requestedSchema": checklistSchema(list),
+	}
+	still, err := s.askClient(ctx, in, "elicitation/create", params, &res)
+	if !still {
+		return
+	}
+	if err != nil {
+		log.Printf("session %s: ask checklist: %v", s.id, err)
+		if ctx.Err() == nil {
+			s.pointAtWebUI(in, nil)
+		}
+		return
+	}
+	if res.Action != "accept" {
+		s.answer(ctx, in, "", nil)
+		return
+	}
+	optionID := "submit"
+	if len(in.Metadata.Options) > 0 {
+		optionID = in.Metadata.Options[0].OptionID
+	}
+	s.answer(ctx, in, optionID, checklistResult(list, res.Content))
 }
 
 // answer resumes in with the client's answer; when Scooter turns it down,

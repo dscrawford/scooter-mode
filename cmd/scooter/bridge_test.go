@@ -51,6 +51,10 @@ type fakeScooter struct {
 	abandoned   int
 	// refusals turn down the next resumes in order.
 	refusals []refusal
+	// canApprove answers can-approve (allowed when nil; a 500 when
+	// "error"); checks are the paths asked.
+	canApprove map[string]any
+	checks     []string
 }
 
 // refusal turns down one resume: with an HTTP status, or else a RUN_ERROR
@@ -233,6 +237,19 @@ func (f *fakeScooter) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.onMessage != nil {
 			go f.onMessage(f, text)
+		}
+	case len(parts) == 6 && parts[2] == "approvals" && parts[5] == "can-approve":
+		f.mu.Lock()
+		f.checks = append(f.checks, r.URL.Path)
+		ans := f.canApprove
+		f.mu.Unlock()
+		switch {
+		case ans == nil:
+			writeJSON(200, map[string]any{"canApprove": true})
+		case ans["reason"] == "error":
+			writeJSON(500, map[string]any{"error": "broker down"})
+		default:
+			writeJSON(200, ans)
 		}
 	case len(parts) >= 3 && parts[2] == "cancel":
 		writeJSON(202, map[string]any{"ok": true})

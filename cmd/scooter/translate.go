@@ -46,6 +46,9 @@ type interrupt struct {
 		// Kind picks the renderer for Data, e.g. "aws.permissions".
 		Kind string          `json:"kind"`
 		Data json.RawMessage `json:"data"`
+		// Contrib owns an approval; its can-approve route names it.
+		Contrib   string `json:"contrib"`
+		RequestID string `json:"requestId"`
 	} `json:"metadata"`
 }
 
