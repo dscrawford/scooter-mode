@@ -359,7 +359,9 @@ Rebind them here, e.g. (keymap-set scooter-agent-shell-files-mode-map
   "<remap> <find-file>" #'scooter-agent-shell-find-file
   "C-c C-f" #'scooter-agent-shell-find-file
   ;; C-c C-d is comint's send-EOF; C-c C-j echoes C-x C-j, `dired-jump'.
-  "C-c C-j" #'scooter-agent-shell-dired)
+  "C-c C-j" #'scooter-agent-shell-dired
+  ;; i for info, as in `scooter-command-map'; C-c C-a is comint's.
+  "C-c C-i" #'scooter-session)
 
 (define-minor-mode scooter-agent-shell-files-mode
   "Open a Scooter shell's sandbox files.

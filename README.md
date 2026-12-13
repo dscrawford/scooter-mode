@@ -86,6 +86,17 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   instead. Above them, the approval cards still waiting say whether you can
   approve each and, when not, why. Grants are per conversation; `g`
   refreshes after a change in the web UI.
+- `C-c s i` (`scooter-session`) shows what the web UI's Session and
+  Approvals tabs show for one conversation: its state, owner, model,
+  visibility, sandbox size and workspace, a pending restart, context usage,
+  web services, links and other chats; then the requests waiting on you,
+  the ones answered lately and its grants. On a request, `a` approves, `d`
+  denies and `RET` picks any of its answers; you can't approve one that the
+  approval greys out for you, and questions are answered in the shell (`o`)
+  or the web UI (`w`). The answer goes to Scooter as the web UI's does, so
+  an open shell withdraws its own copy. It's `A` in `scooter-list` and on
+  the board, and `C-c C-i` in a Scooter shell; `g` refreshes it, and it
+  refreshes itself when the conversation changes.
 - `C-c s c`, `C-c s r`, `C-c s p` start a conversation from a prompt, the
   region, or the current project; `C-c s R` sends the region to an existing
   one.
@@ -226,11 +237,13 @@ Each stage lists its cards in board order: status icon, title, High or
 Urgent, tags, the agent's note, who moved it last and what still blocks
 it. The icons of the cards waiting on you, working or failed roll up to
 the stage and board headings, so a folded stage still shows what is going
-on inside it. A card lists its PRs and MRs in their state's colour, and a
+on inside it; the waiting icon's tooltip counts their approvals (`3
+approvals waiting, 2 cards`). A card lists its PRs and MRs in their state's colour, and a
 merged mark on a stage or board heading counts the cards whose PR has
 merged but that haven't reached the last stage. Boards, stages and cards fold like an outline: `TAB` folds the one at
 point, `M-2` folds everything to boards, `M-3` to stages and `M-4` shows
-every card; a card folds open to its description, blockers, links and URL.
+every card; a card folds open to its description, approvals waiting (`2
+approvals waiting`), blockers, links and URL. `A` opens its `scooter-session`.
 The boards start folded (`scooter-kanban-fold-boards`), and a fold stays as
 you left it when the board refreshes.
 `RET` opens the card's conversation in agent-shell in another window and

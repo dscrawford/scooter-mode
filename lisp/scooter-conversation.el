@@ -25,12 +25,17 @@
 (require 'scooter-agent-shell)
 (require 'scooter)
 
+(defvar scooter-session--server)
+(defvar scooter-session--id)
+
 (defun scooter-conversation-target (&optional ask)
   "Return (SERVER ID) for the conversation these commands act on.
 That is this Scooter shell's, the row or card at point in `scooter-list'
-or `scooter-kanban', or,
+or `scooter-kanban', the one `scooter-session' shows, or,
 with ASK or anywhere else, one read from a server."
   (or (and (not ask) (scooter-agent-shell-conversation))
+      (and (not ask) (derived-mode-p 'scooter-session-mode)
+           (list scooter-session--server scooter-session--id))
       (and (not ask) (derived-mode-p 'scooter-list-mode 'scooter-kanban-mode)
            (let ((e (scooter-list--at-point)))
              (list (car e) (scooter-list--id e))))
