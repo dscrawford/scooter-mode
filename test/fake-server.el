@@ -19,6 +19,7 @@
 ;; Cookie "admin" is an admin and "member" is not: /whoami names their
 ;; roles, and /roles, /users and the role member routes answer the admin
 ;; (adding and removing members for real) and 403 the member.
+;; /version.json: $FAKE_SCOOTER_VERSION (default 1.6.0; empty: none).
 
 (require 'cl-lib)
 (require 'json)
@@ -200,6 +201,10 @@
        ((string-match-p "\\`DELETE /contrib-api/apikeys/keys/k1 " head)
         (fake--ok conn '((revoked . "k1"))))
        (t (fake--reply conn "404 Not Found" "application/json" "{\"detail\":\"no such key\"}"))))
+     ((and (string-match-p "\\`GET /version\\.json " head)
+           (string-match-p "^Cookie: [^=\r\n]+=\\(?:good\\|admin\\|member\\)\r" head))
+      (let ((v (or (getenv "FAKE_SCOOTER_VERSION") "1.6.0")))
+        (fake--ok conn (if (string-empty-p v) '((build . "b1")) `((build . "b1") (version . ,v))))))
      ((string-match-p "\\`[A-Z]+ /forbidden" head)
       (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
      ((string-match-p "^Cookie: [^=\r\n]+=admin\r" head)
