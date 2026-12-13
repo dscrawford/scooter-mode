@@ -89,6 +89,20 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
 - `C-c s c`, `C-c s r`, `C-c s p` start a conversation from a prompt, the
   region, or the current project; `C-c s R` sends the region to an existing
   one.
+- One-shots: `C-c s 1` (`scooter-new-oneshot`), or `C-u C-u` before
+  `C-c s c`, `r` or `p`, or `C-u c` in the list, starts a conversation
+  that Scooter deletes, with its sandbox and volumes, once its run ends
+  with nothing queued after it (starring it keeps it). The list marks
+  one-shots `↯` (hover for what that means), shows unfiled ones under
+  their own One-shot heading after Recent, and drops a row when the
+  server deletes it; `O` hides or shows them
+  (`scooter-list-show-oneshots`). A shell on one says "↯ one-shot" in its
+  header. When the conversation is deleted, the shell shows a note and
+  becomes read-only, and its bridge stops following it, so it never
+  retries a conversation that is gone. Servers mark one-shots in the list
+  rows only once the router sends `oneshot`; until then the ones this
+  Emacs started or opened are marked. API-key servers can't start
+  one-shots: the key API doesn't take the flag.
 - Auth: `api-key` asks for a key from Scooter's Settings → API keys (or reads
   it from auth-source, host = the server, user = `scooter-api-key`) and saves
   it like a cookie. It needs no auth proxy and lasts until the key expires,
@@ -234,7 +248,8 @@ them doesn't open a tab for each.
 
 - Cards: `>`/`<` next or previous stage, `m` any stage, `M-<up>`/`M-<down>`
   reorder, `c` a new conversation in the stage at point (type its first
-  message in the shell it opens), `a` put an
+  message in the shell it opens; `C-u c` makes it a one-shot, after asking,
+  since its card leaves the board when its first run ends), `a` put an
   existing conversation there, `u` take it off the board, `#` tags (new
   names make tags), `P` priority, `e` description, `x`/`X` add or remove a
   blocker. A move to another stage tells the agent, as the web UI does

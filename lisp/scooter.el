@@ -26,6 +26,7 @@
 (require 'scooter-auth)
 (require 'scooter-list)
 (require 'scooter-agent-shell)
+(require 'scooter-oneshot)
 (autoload 'scooter-find-file "scooter-tramp" nil t)
 (declare-function scooter-sandbox "scooter-conversation")
 (declare-function scooter-web-services "scooter-conversation")
@@ -40,9 +41,11 @@
 (declare-function agent-shell-start "agent-shell")
 
 (defun scooter--title-of (server id)
-  "Return the slug of SERVER's conversation ID, or nil."
+  "Return the slug of SERVER's conversation ID, or nil.
+Notes whether it is a one-shot, which only this route says."
   (ignore-errors
     (let ((conv (scooter-request server "GET" (format "/conversations/%s" id))))
+      (scooter-oneshot-note server conv)
       (scooter-slug (alist-get 'title conv) id))))
 
 ;;;###autoload
@@ -63,17 +66,34 @@
     (cdr (assoc (completing-read (format "Conversation on %s: " server) table nil t) table))))
 
 ;;;###autoload
-(defun scooter-new (server text &optional model)
-  "Start a conversation on SERVER with TEXT, using MODEL, and open it."
+(defun scooter-new (server text &optional model oneshot)
+  "Start a conversation on SERVER with TEXT, using MODEL, and open it.
+With ONESHOT, it is deleted with its sandbox once its run ends.
+Interactively, \\[universal-argument] asks for the server and model;
+\\[universal-argument] \\[universal-argument] also makes it a one-shot."
   (interactive (let ((server (scooter-current-server current-prefix-arg)))
-                 (list server (read-string "Message: ")
-                       (and current-prefix-arg (scooter-read-model server)))))
+                 (list server (read-string (if (scooter-oneshot-prefix-p current-prefix-arg)
+                                               "One-shot message: " "Message: "))
+                       (and current-prefix-arg (scooter-read-model server))
+                       (scooter-oneshot-prefix-p current-prefix-arg))))
   (let* ((model (or model (scooter-server-get server :model)))
-         (conv (scooter-request server "POST" "/conversations" (and model `((model . ,model)))))
+         (body (and model `((model . ,model))))
+         (conv (if oneshot (scooter-oneshot-create server body)
+                 (scooter-request server "POST" "/conversations" body)))
          (id (alist-get 'id conv)))
     (scooter-request server "POST" (format "/conversations/%s/messages" id) `((text . ,text)))
     (scooter-open server id)
     id))
+
+;;;###autoload
+(defun scooter-new-oneshot (server text &optional model)
+  "Start a one-shot conversation on SERVER with TEXT, using MODEL, and open it.
+It is deleted with its sandbox once its run ends, unless starred.
+With \\[universal-argument], ask for the server and model."
+  (interactive (let ((server (scooter-current-server current-prefix-arg)))
+                 (list server (read-string "One-shot message: ")
+                       (and current-prefix-arg (scooter-read-model server)))))
+  (scooter-new server text model t))
 
 (defun scooter-read-model (server)
   "Read a model from SERVER's /models."
@@ -91,10 +111,12 @@
             (buffer-substring-no-properties beg end))))
 
 ;;;###autoload
-(defun scooter-new-from-region (server text)
-  "Start a conversation on SERVER about the region, asking TEXT about it."
-  (interactive (list (scooter-current-server current-prefix-arg) (read-string "About the region: ")))
-  (scooter-new server (concat text "\n\n" (scooter--region-quote))))
+(defun scooter-new-from-region (server text &optional oneshot)
+  "Start a conversation on SERVER about the region, asking TEXT about it.
+With ONESHOT, or \\[universal-argument] \\[universal-argument], it is a one-shot."
+  (interactive (list (scooter-current-server current-prefix-arg) (read-string "About the region: ")
+                     (scooter-oneshot-prefix-p current-prefix-arg)))
+  (scooter-new server (concat text "\n\n" (scooter--region-quote)) nil oneshot))
 
 ;;;###autoload
 (defun scooter-send-region (server id text)
@@ -124,10 +146,12 @@
             remote branch)))
 
 ;;;###autoload
-(defun scooter-new-from-project (server text)
-  "Start a conversation on SERVER about the current project, with TEXT."
-  (interactive (list (scooter-current-server current-prefix-arg) (read-string "Task: ")))
-  (scooter-new server (concat (scooter-project-context (scooter-project-root)) "\n\n" text)))
+(defun scooter-new-from-project (server text &optional oneshot)
+  "Start a conversation on SERVER about the current project, with TEXT.
+With ONESHOT, or \\[universal-argument] \\[universal-argument], it is a one-shot."
+  (interactive (list (scooter-current-server current-prefix-arg) (read-string "Task: ")
+                     (scooter-oneshot-prefix-p current-prefix-arg)))
+  (scooter-new server (concat (scooter-project-context (scooter-project-root)) "\n\n" text) nil oneshot))
 
 (defun scooter-admin-available-p ()
   "Non-nil when you are an admin on some server, as far as is known.
@@ -148,6 +172,7 @@ With nothing cached, asks the current server once, never signing in."
     ("K" "Kanban boards" scooter-kanban)
     ("o" "Open" scooter-open)
     ("c" "New" scooter-new)
+    ("1" "New one-shot" scooter-new-oneshot)
     ("f" "Find file" scooter-find-file)]
    ["This conversation"
     ("b" "Sandbox" scooter-sandbox)
@@ -180,6 +205,7 @@ With nothing cached, asks the current server once, never signing in."
   "M" #'scooter-kanban-file
   "o" #'scooter-open
   "c" #'scooter-new
+  "1" #'scooter-new-oneshot
   "f" #'scooter-find-file
   "r" #'scooter-new-from-region
   "R" #'scooter-send-region

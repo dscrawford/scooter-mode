@@ -40,6 +40,7 @@
 (require 'scooter-list)
 (require 'scooter-version)
 (require 'scooter-link)
+(require 'scooter-oneshot)
 (require 'scooter-agent-shell)
 (require 'scooter)
 
@@ -471,6 +472,8 @@ Nil when there are none; the count and the stage are in the tooltip."
          (note (alist-get 'note (plist-get card :card)))
          (first (string-join
                  (delq nil (list (scooter-list--col-status conv)
+                                 (and (scooter-oneshot-p (plist-get board :server) conv)
+                                      (scooter-oneshot-mark))
                                  (propertize (scooter-kanban-card-title card) 'font-lock-face 'bold)
                                  (scooter-kanban--priority-mark (plist-get card :priority))
                                  (when-let* ((tags (scooter-kanban-card-tags board card)))
@@ -788,7 +791,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("G" "Grants and approvals" scooter-grants)
     ("b" "Browse" scooter-list-browse)]
    ["Board"
-    ("c" "New conversation here" scooter-kanban-new)
+    ("c" "New conversation here (C-u: one-shot)" scooter-kanban-new)
     ("a" "Add a conversation" scooter-kanban-add)
     ("E" "Stages, tags, skills…" scooter-kanban-edit-dispatch)
     ("N" "New board" scooter-kanban-new-board)
@@ -1335,16 +1338,25 @@ first and, with `scooter-kanban-announce-moves', tells its agent."
                                (car (last (mapcar #'scooter-kanban--position (scooter-kanban-lane board stage))))
                                nil))))
 
-(defun scooter-kanban-new ()
+(defun scooter-kanban-new (&optional oneshot)
   "Start an empty conversation as a card in the stage at point, and open it.
-Its first message is typed in the shell."
-  (interactive)
+Its first message is typed in the shell.  With ONESHOT, interactively a
+prefix argument, it is a one-shot: after a confirmation, since the card
+leaves the board with its conversation when its first run ends."
+  (interactive "P")
   (let* ((board (scooter-kanban-board-at-point))
          (stage (scooter-kanban-stage-at-point board))
          (server (plist-get board :server))
-         (id (alist-get 'id (scooter-request server "POST" "/conversations"
-                                             (and (scooter-server-get server :model)
-                                                  `((model . ,(scooter-server-get server :model))))))))
+         (body (and (scooter-server-get server :model)
+                    `((model . ,(scooter-server-get server :model)))))
+         (id (alist-get 'id (if oneshot
+                                (progn
+                                  (scooter-oneshot-check server)
+                                  (unless (y-or-n-p "A one-shot card leaves the board, deleted with \
+its conversation, when its first run ends.  Make one? ")
+                                    (user-error "No card made"))
+                                  (scooter-oneshot-create server body))
+                              (scooter-request server "POST" "/conversations" body)))))
     (scooter-kanban--file board stage id)
     (scooter-kanban--after-change server id)
     (scooter-kanban-show-conversation server id t "New conversation")))
