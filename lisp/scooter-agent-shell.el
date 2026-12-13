@@ -83,7 +83,7 @@ PROJECT non-nil puts the working directory's git checkout in the first prompt."
       (append (cdr scooter-acp-command) '("--self") (and project '("--project"))
               (scooter-agent-shell--replay-args))
     (append (cdr scooter-acp-command)
-            (list "--server" (scooter-server-url server))
+            (list "--server" (scooter-server-api-url server))
             (when-let* ((model (scooter-server-get server :model))) (list "--model" model))
             (and project '("--project"))
             (scooter-agent-shell--replay-args)
