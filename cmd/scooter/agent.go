@@ -140,6 +140,7 @@ func (a *agent) handle(ctx context.Context, method string, params json.RawMessag
 		if err != nil {
 			return nil, nil, wrap(err)
 		}
+		go a.refreshOptions(a.ctx, s)
 		return map[string]any{"stopReason": reason}, nil, nil
 	}
 	return nil, nil, &rpcError{Code: codeMethodNotFound, Message: "method not found: " + method}
