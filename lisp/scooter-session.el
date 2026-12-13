@@ -373,9 +373,10 @@ Only a conversation waiting on you is read, once per change to it."
             (insert (propertize "     No grants.\n" 'font-lock-face 'scooter-list-dim))
           (dolist (grant (plist-get data :grants))
             (magit-insert-section (scooter-session-grant-section grant)
-              (scooter-list--insert-detail (or (alist-get 'contrib grant) "")
-                                           (scooter-session-grant-status grant)
-                                           (or (alist-get 'title grant) (alist-get 'id grant)))))))
+              (scooter-list--insert-detail
+               (or (alist-get 'contrib grant) "")
+               (concat (or (alist-get 'title grant) (alist-get 'id grant)) "  "
+                       (propertize (scooter-session-grant-status grant) 'font-lock-face 'scooter-list-dim)))))))
       (insert "\n"))))
 
 (defun scooter-session--render (server data)

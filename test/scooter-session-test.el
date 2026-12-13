@@ -114,7 +114,7 @@
                     "! Grant AWS read\\?  aws\n +You can't approve this (not_eligible)\n +Account 1234"
                     "! Questions\n +Questions: answer them in the shell"
                     "Recent decisions\n +Blue +Pick a colour"
-                    "Grants (1)\n +k8s +Indefinite +Read pods"))
+                    "Grants (1)\n +k8s +Read pods  Indefinite$"))
         (should (string-match-p re text))))))
 
 (ert-deftest scooter-session-test-approve-posts-the-answer ()
