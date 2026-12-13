@@ -1465,7 +1465,8 @@ profile.  `scooter-auth-browsers' holds just this Chromium."
         (kill-buffer "*scooter-admin: home*")))))
 
 (ert-deftest scooter-test-admin-fetch-explains-errors ()
-  (cl-letf (((symbol-function 'scooter-whoami) #'ignore)
+  (cl-letf ((scooter-servers '((home :url "http://127.0.0.1:1" :auth cookie)))
+            ((symbol-function 'scooter-whoami) #'ignore)
             ((symbol-function 'scooter-request)
              (lambda (&rest _) (signal 'scooter-http-error (list "GET /roles: 501 {}")))))
     (should (equal (scooter-admin--fetch 'home) "Roles are not configured on this server."))))
