@@ -30,6 +30,7 @@
 (declare-function scooter-sandbox "scooter-conversation")
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
+(autoload 'scooter-grants "scooter-grants" nil t)
 (autoload 'scooter-kanban "scooter-kanban" nil t)
 (autoload 'scooter-api-keys "scooter-api-keys" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
@@ -152,6 +153,7 @@ With nothing cached, asks the current server once, never signing in."
     ("b" "Sandbox" scooter-sandbox)
     ("w" "Web services" scooter-web-services)
     ("k" "Links" scooter-links)
+    ("G" "Grants and approvals" scooter-grants)
     ("M" "Put on a board" scooter-kanban-file)]
    ["From here"
     ("r" "New from region" scooter-new-from-region)
@@ -187,7 +189,8 @@ With nothing cached, asks the current server once, never signing in."
   "k" #'scooter-links
   "A" #'scooter-admin
   "P" #'scooter-api-keys
-  "v" #'scooter-about)
+  "v" #'scooter-about
+  "G" #'scooter-grants)
 
 (provide 'scooter)
 ;;; scooter.el ends here
