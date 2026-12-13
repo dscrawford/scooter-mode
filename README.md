@@ -33,6 +33,19 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   `z` suspend, `f` files viewer, `b` browser, `g` refresh, `?` menu.
   Shells are named `Scooter <slug>@<server>`; a new conversation's shell
   takes its slug after the turn in which the agent titles it.
+- The list groups conversations by folder, as the web sidebar does:
+  Starred, then a Folders heading with your folders (nested up to three
+  deep) and, after them, the kanban boards, then Recent for the unfiled
+  ones. `TAB` folds a folder, and folds are kept across sessions
+  (`scooter-list-folds-file`). `RET` on a board opens it in
+  `scooter-kanban`. `M` moves the conversation at point into a folder,
+  or back to Recent. `+` makes a folder inside the one at point (`C-u`
+  for the top level), and `R` and `D` rename and delete it. `c` on a
+  folder starts an empty conversation filed there before its first
+  message, which you type in the shell. A conversation that was created
+  but never sent shows as "New conversation (draft)". `F` switches to the
+  flat table (`scooter-list-view`). When the sign-in can't see which
+  folder holds what (an API key), the list shows the table.
 - Approvals render in the shell. The agent's questions become an
   agent-shell form (`scooter-agent-shell-forms`, on by default, turns on
   agent-shell's experimental forms in Scooter shells only; off, they

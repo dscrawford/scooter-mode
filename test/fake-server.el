@@ -5,7 +5,34 @@
 ;; /forbidden: Scooter's own JSON 403.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
-;; /conversations: two conversations; /conversations/events: an empty stream.
+;; /conversations: two conversations, and POST adds an empty one;
+;; /conversations/events: an empty stream.
+;; /folders, /conversations/ID/folder: Starred, a folder Work holding
+;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
+;; stage Doing, kept in memory as the web UI's routes change them.
+
+(require 'cl-lib)
+(require 'json)
+(require 'seq)
+
+(defvar fake--convs
+  (list '((id . "c1") (title . "Fix login") (model . "m1") (starred . t) (runStartedAt . 1) (lastActivityAt . 1))
+        '((id . "0123456789") (status . "suspended") (lastReplyAt . 1))))
+
+(defvar fake--folders
+  (list '((id . "starred") (name . "Starred") (kind . "starred") (locked . t) (position . 0))
+        '((id . "f1") (name . "Work") (kind . "user") (position . 1))
+        '((id . "f2") (name . "Sub") (kind . "user") (parentId . "f1") (position . 1))
+        '((id . "b1") (name . "Roadmap") (kind . "user") (locked . t) (position . 2))
+        '((id . "s1") (name . "Doing") (kind . "user") (locked . t) (parentId . "b1") (position . 1))))
+
+(defvar fake--placements '(("c1" . "starred")))
+
+(defvar fake--next 0)
+
+(defun fake--json (value)
+  "Encode VALUE, an alist or list, as JSON."
+  (let ((json-encoding-pretty-print nil)) (json-encode value)))
 
 (defun fake--reply (conn status ctype body)
   (process-send-string
@@ -13,26 +40,99 @@
                 status ctype (string-bytes body) body))
   (process-send-eof conn))
 
+(defun fake--ok (conn value)
+  (fake--reply conn "200 OK" "application/json" (fake--json value)))
+
+(defun fake--folder-list ()
+  `((folders . ,(vconcat fake--folders))
+    (placements . ,(mapcar (lambda (p) (cons (intern (car p)) (cdr p))) fake--placements))))
+
+(defun fake--delete-folder (id subtree)
+  "Delete folder ID; lift its contents to its parent unless SUBTREE."
+  (let* ((folder (seq-find (lambda (f) (equal (alist-get 'id f) id)) fake--folders))
+         (parent (alist-get 'parentId folder))
+         (gone (list id)))
+    (when subtree
+      (let ((grew t))
+        (while grew
+          (setq grew nil)
+          (dolist (f fake--folders)
+            (when (and (member (alist-get 'parentId f) gone) (not (member (alist-get 'id f) gone)))
+              (push (alist-get 'id f) gone)
+              (setq grew t))))))
+    (setq fake--folders
+          (mapcar (lambda (f) (if (equal (alist-get 'parentId f) id)
+                                  (cons (cons 'parentId parent) (assq-delete-all 'parentId (copy-alist f)))
+                                f))
+                  (seq-remove (lambda (f) (member (alist-get 'id f) gone)) fake--folders)))
+    (setq fake--placements
+          (delq nil (mapcar (lambda (p) (cond ((not (member (cdr p) gone)) p)
+                                              ((and parent (not subtree)) (cons (car p) parent))))
+                            fake--placements)))))
+
+(defun fake--route (conn head body)
+  "Answer the request HEAD, its BODY parsed, on CONN."
+  (let ((json (and (not (string-empty-p body)) (json-read-from-string body))))
+    (cond
+     ((string-match-p "\\`GET /conversations " head)
+      (fake--ok conn (vconcat fake--convs)))
+     ((string-match-p "\\`POST /conversations " head)
+      (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1))))
+        (setq fake--convs (append fake--convs (list conv)))
+        (fake--reply conn "201 Created" "application/json" (fake--json conv))))
+     ((string-match "\\`PUT /conversations/\\([^/ ]+\\)/folder " head)
+      (let ((id (match-string 1 head)) (folder (alist-get 'folderId json)))
+        (setq fake--placements (assoc-delete-all id fake--placements))
+        (when folder (push (cons id folder) fake--placements))
+        (fake--ok conn `((folderId . ,folder)))))
+     ((string-match-p "\\`GET /conversations/events" head)
+      (fake--reply conn "200 OK" "text/event-stream" ""))
+     ((string-match-p "\\`GET /folders " head)
+      (fake--ok conn (fake--folder-list)))
+     ((string-match-p "\\`POST /folders " head)
+      (let ((folder `((id . ,(format "f%d" (+ 10 (cl-incf fake--next)))) (name . ,(alist-get 'name json))
+                      (kind . "user") (position . 9)
+                      ,@(and (alist-get 'parentId json) `((parentId . ,(alist-get 'parentId json)))))))
+        (setq fake--folders (append fake--folders (list folder)))
+        (fake--reply conn "201 Created" "application/json" (fake--json folder))))
+     ((string-match "\\`PATCH /folders/\\([^/ ]+\\) " head)
+      (let ((id (match-string 1 head)))
+        (setq fake--folders (mapcar (lambda (f) (if (equal (alist-get 'id f) id)
+                                                    (append json (seq-remove (lambda (kv) (assq (car kv) json)) f))
+                                                  f))
+                                    fake--folders))
+        (fake--ok conn '((ok . t)))))
+     ((string-match "\\`DELETE /folders/\\([^/ ?]+\\)\\(\\?subfolders=delete\\)? " head)
+      (fake--delete-folder (match-string 1 head) (match-beginning 2))
+      (fake--reply conn "204 No Content" "application/json" ""))
+     ((string-match-p "\\`GET /contrib-api/kanban/boards " head)
+      (fake--ok conn '((boards . [((folder . "b1") (stages . [((id . "s1") (name . "Doing"))]))]))))
+     ((string-match-p "\\`[A-Z]+ /forbidden" head)
+      (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
+     ((string-match-p "\\`GET /oauth2/auth " head)
+      (fake--reply conn (if (string-match-p "^Cookie: [^=\r\n]+=good\r" head)
+                            "202 Accepted" "401 Unauthorized")
+                   "text/plain" ""))
+     ((string-match-p "^Cookie: [^=\r\n]+=good\r" head)
+      (fake--reply conn "200 OK" "application/json" "{\"id\":\"me\"}"))
+     (t (process-send-string
+         conn "HTTP/1.1 302 Found\r\nLocation: /oauth2/start\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        (process-send-eof conn)))))
+
 (let ((proc (make-network-process
-             :name "fake" :server t :host "127.0.0.1" :service t :family 'ipv4
+             :name "fake" :server t :host "127.0.0.1" :service t :family 'ipv4 :coding 'binary
              :filter (lambda (conn text)
-                       (when (string-match "\r\n\r\n" text)
-                         (cond
-                          ((string-match-p "\\`GET /conversations " text)
-                           (fake--reply conn "200 OK" "application/json"
-                                        "[{\"id\":\"c1\",\"title\":\"Fix login\",\"model\":\"m1\",\"starred\":true,\"runStartedAt\":1,\"lastActivityAt\":1},{\"id\":\"0123456789\",\"status\":\"suspended\"}]"))
-                          ((string-match-p "\\`GET /conversations/events" text)
-                           (fake--reply conn "200 OK" "text/event-stream" ""))
-                          ((string-match-p "\\`[A-Z]+ /forbidden" text)
-                           (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
-                          ((string-match-p "\\`GET /oauth2/auth " text)
-                           (fake--reply conn (if (string-match-p "^Cookie: [^=\r\n]+=good\r" text)
-                                                 "202 Accepted" "401 Unauthorized")
-                                        "text/plain" ""))
-                          ((string-match-p "^Cookie: [^=\r\n]+=good\r" text)
-                           (fake--reply conn "200 OK" "application/json" "{\"id\":\"me\"}"))
-                          (t (process-send-string
-                              conn "HTTP/1.1 302 Found\r\nLocation: /oauth2/start\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                             (process-send-eof conn))))))))
+                       ;; A request may arrive in pieces: wait for its whole body.
+                       (let ((all (concat (or (process-get conn :pending) "") text)))
+                         (process-put conn :pending all)
+                         (when (string-match "\r\n\r\n" all)
+                           (let* ((head (substring all 0 (match-end 0)))
+                                  (body (substring all (match-end 0)))
+                                  (len (if (string-match "^Content-Length: *\\([0-9]+\\)" head)
+                                           (string-to-number (match-string 1 head))
+                                         0)))
+                             (when (>= (string-bytes body) len)
+                               (process-put conn :pending "")
+                               (fake--route conn head (decode-coding-string body 'utf-8))))))))))
   (princ (format "%d\n" (process-contact proc :service)))
   (while t (accept-process-output nil 1)))
