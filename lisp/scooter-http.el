@@ -12,6 +12,8 @@
 
 (require 'cl-lib)
 (require 'json)
+(require 'seq)
+(require 'subr-x)
 (require 'scooter-server)
 
 (autoload 'scooter-auth-headers "scooter-auth")
@@ -141,6 +143,47 @@ Returns the curl process.  The caller restarts it from the sentinel."
     ;; curl has read the headers once it starts; the file can go.
     (run-at-time 5 nil (lambda () (ignore-errors (delete-file hfile))))
     proc))
+
+;;;; The signed-in user
+
+(defvar scooter-whoami--cache (make-hash-table :test #'eq)
+  "Each server's last /whoami reply, or `failed', by server symbol.")
+
+(defun scooter-whoami (server &optional refresh)
+  "Return SERVER's /whoami reply, or nil when it can't be read.
+The reply is cached; REFRESH reads it again."
+  (let* ((name (scooter-server--name server))
+         (cached (gethash name scooter-whoami--cache)))
+    (if (and cached (not refresh))
+        (and (consp cached) cached)
+      (let ((me (condition-case nil (scooter-request name "GET" "/whoami") (error nil))))
+        (puthash name (if (consp me) me 'failed) scooter-whoami--cache)
+        (and (consp me) me)))))
+
+(defun scooter-whoami-cached (server)
+  "Return SERVER's last /whoami reply without a request, or nil."
+  (let ((me (gethash (scooter-server--name server) scooter-whoami--cache)))
+    (and (consp me) me)))
+
+(defun scooter-whoami-roles (me)
+  "Return the role names in ME, a /whoami reply."
+  (seq-filter #'stringp (alist-get 'roles me)))
+
+(defun scooter-whoami-label (server)
+  "Return \"  EMAIL · ROLES\" for SERVER's cached user, or \"\"."
+  (let ((me (scooter-whoami-cached server)))
+    (if (or (null me) (eq (alist-get 'anonymous me) t))
+        ""
+      (let ((who (or (alist-get 'email me) (alist-get 'id me)))
+            (roles (scooter-whoami-roles me)))
+        (concat "  " (or who "")
+                (and roles (concat (if who " · " "") (string-join roles ", "))))))))
+
+(defun scooter-admin-p (server &optional fetch)
+  "Non-nil when SERVER's user is in its `admin' role.
+Reads the cache, or with FETCH asks the server when nothing is cached."
+  (member "admin" (scooter-whoami-roles
+                   (if fetch (scooter-whoami server) (scooter-whoami-cached server)))))
 
 (provide 'scooter-http)
 ;;; scooter-http.el ends here

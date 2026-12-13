@@ -18,6 +18,7 @@
 (defun scooter-kanban-test--reply (method path _body)
   "The fake server's reply to METHOD PATH."
   (pcase (list method path)
+    (`("GET" "/whoami") '((id . "u1") (email . "me@x.com") (anonymous . :false) (roles "admin")))
     (`("GET" "/contrib-api/kanban/boards")
      `((boards . (((folder . "b1")
                    (stages . (((id . "s1") (label . "Design") (position . 0))
@@ -76,6 +77,7 @@
   (declare (indent 0))
   `(let ((scooter-servers '((home :url "https://s.example")))
          (scooter-kanban-test--calls nil)
+         (scooter-whoami--cache (make-hash-table :test #'eq))
          (scooter-kanban-fold-boards scooter-kanban-test--fold-boards)
          (scooter-kanban-fold-last-stage nil))
      (cl-letf (((symbol-function 'scooter-request)
@@ -103,7 +105,7 @@
 (ert-deftest scooter-kanban-test-renders-stages-and-cards ()
   (scooter-kanban-test-with-board
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "^home  https://s.example  1 board$" text))
+      (should (string-match-p "^home  https://s.example  me@x.com · admin  1 board$" text))
       ;; A card's status rolls up to its stage and board: one waiting, one working.
       (should (string-match-p "^Work  5 cards  ! ●$" text))
       (should-not (string-match-p "gone\\|Unfiled\\|Subagent" text))
