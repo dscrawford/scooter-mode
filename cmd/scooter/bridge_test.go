@@ -55,6 +55,20 @@ type fakeScooter struct {
 	// "error"); checks are the paths asked.
 	canApprove map[string]any
 	checks     []string
+	// gone 404s every route under /conversations/<id>/, as after a delete;
+	// streamOpens counts the integrity streams asked for.
+	gone        bool
+	streamOpens int
+}
+
+// remove deletes the conversation, as a one-shot's cleanup does, and drops
+// its open streams.
+func (f *fakeScooter) remove() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = true
+	close(f.cut)
+	f.cut, f.subs = make(chan struct{}), nil
 }
 
 // refusal turns down one resume: with an HTTP status, or else a RUN_ERROR
@@ -110,6 +124,16 @@ func (f *fakeScooter) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if session != "" && r.Header.Get("Cookie") != "_oauth2_proxy="+session {
 		http.Redirect(w, r, "/oauth2/sign_in", http.StatusFound)
+		return
+	}
+	f.mu.Lock()
+	gone := f.gone
+	if len(parts) >= 3 && parts[2] == "events.integrity" {
+		f.streamOpens++
+	}
+	f.mu.Unlock()
+	if gone && len(parts) >= 2 && parts[0] == "conversations" && parts[1] != "events" {
+		writeJSON(404, map[string]any{"error": "not found"})
 		return
 	}
 	if f.selfOnly && !selfRouteFor(r) {

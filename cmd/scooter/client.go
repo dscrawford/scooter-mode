@@ -369,12 +369,26 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 		return c.timedOut(resp.Request.Context(), method, c.base+path, c.timeout, err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(b[:min(len(b), 300)])))
+		return &statusError{code: resp.StatusCode, msg: fmt.Sprintf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(b[:min(len(b), 300)])))}
 	}
 	if out == nil || len(b) == 0 {
 		return nil
 	}
 	return json.Unmarshal(b, out)
+}
+
+// statusError is a reply's non-2xx HTTP status.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+// isNotFound reports whether err is a 404 from Scooter.
+func isNotFound(err error) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
 // stream passes each SSE data payload to fn until it ends.
@@ -385,7 +399,7 @@ func (c *client) stream(ctx context.Context, path string, connected func(), fn f
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", path, resp.Status)
+		return &statusError{code: resp.StatusCode, msg: fmt.Sprintf("GET %s: %s", path, resp.Status)}
 	}
 	connected()
 	return sseEach(resp.Body, func(b []byte) bool { fn(b); return true })
