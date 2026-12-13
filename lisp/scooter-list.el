@@ -306,8 +306,11 @@ conversation alist and returns a string.")
 (defun scooter-list--pad-to (line col)
   "Return LINE extended with space to column COL.
 The space is a display stop, so columns align in proportional fonts too."
-  (concat line (propertize (make-string (max 1 (- col (string-width line))) ?\s)
-                           'display `(space :align-to ,col))))
+  (if (>= (string-width line) col)
+      ;; Past the stop, :align-to would draw the gap zero-wide.
+      (concat line " ")
+    (concat line (propertize (make-string (- col (string-width line)) ?\s)
+                             'display `(space :align-to ,col)))))
 
 (defun scooter-list--cells (cells)
   "Join CELLS, one string per column, each padded to its column's width."

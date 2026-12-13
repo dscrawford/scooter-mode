@@ -439,6 +439,14 @@
         (should (equal (get-text-property 2 'help-echo label) (alist-get 'url link))))
       (should (eq (get-text-property 0 'font-lock-face (scooter-link-source-icon '((source . "jenkins")))) 'shadow)))))
 
+(ert-deftest scooter-test-list-pad-to-keeps-a-gap ()
+  (let ((short (scooter-list--pad-to "Jira" 10))
+        (long (scooter-list--pad-to "GitHub (ghe.corp.com)" 10)))
+    (should (equal (get-text-property 4 'display short) '(space :align-to 10)))
+    ;; Past the stop, a real space: :align-to would draw it zero-wide.
+    (should (equal long "GitHub (ghe.corp.com) "))
+    (should-not (get-text-property 21 'display long))))
+
 (ert-deftest scooter-test-list-link-labels ()
   (let ((scooter-link-icons nil))
     (should (equal (scooter-list--col-links
