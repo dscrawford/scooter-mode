@@ -475,6 +475,9 @@ func (s *session) tail(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if isNotFound(err) && s.deleted(ctx) {
+			return
+		}
 		log.Printf("session %s: stream ended: %v; reconnecting in %s", s.id, err, backoff)
 		select {
 		case <-ctx.Done():
@@ -485,6 +488,28 @@ func (s *session) tail(ctx context.Context) {
 		}
 		backoff = min(backoff*2, 30*time.Second)
 	}
+}
+
+// errDeleted answers a prompt to a conversation the server has deleted.
+var errDeleted = errors.New("this conversation was deleted; a one-shot is deleted when its run ends")
+
+// deleted reports whether the conversation is gone; if so it closes what is
+// open and sends scooter_conversation_deleted.
+func (s *session) deleted(ctx context.Context) bool {
+	err := s.c.call(ctx, "GET", s.path(""), nil, nil)
+	if !isNotFound(err) {
+		return false
+	}
+	log.Printf("session %s: conversation deleted; no longer following", s.id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running = false
+	s.endPushLocked()
+	if s.turn != nil {
+		s.finishLocked(turnResult{err: errDeleted})
+	}
+	s.out.notify("session/update", map[string]any{"sessionId": s.id, "update": update{"sessionUpdate": "scooter_conversation_deleted"}})
+	return true
 }
 
 func (s *session) resync(ctx context.Context) error {
@@ -563,6 +588,9 @@ func (s *session) prompt(ctx context.Context, text string, images []any) (string
 			s.tr.echoUser = true
 		}
 		s.mu.Unlock()
+		if isNotFound(err) {
+			return "", errDeleted
+		}
 		return "", err
 	}
 	select {

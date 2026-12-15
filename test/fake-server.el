@@ -10,8 +10,9 @@
 ;; key sct_good.  Each needs the "good" cookie.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
-;; /conversations: two conversations, and POST adds an empty one; c1's
-;; PR #12 is open, then merged on later reads.
+;; /conversations: two conversations, and POST adds an empty one, a
+;; one-shot when asked; c1's PR #12 is open, then merged on later reads.
+;; POST /conversations/ID/messages ends a one-shot's run: it is deleted.
 ;; /conversations/events: one upsert.
 ;; /conversations/c1/{grants,tail,approvals}: see `fake--grants-route'.
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
@@ -200,9 +201,16 @@
         (setf (alist-get 'state (aref (alist-get 'links (car fake--convs)) 0)) "merged"))
       (fake--ok conn (vconcat fake--convs)))
      ((string-match-p "\\`POST /conversations " head)
-      (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1))))
+      (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1)
+                    ,@(and (eq (alist-get 'oneshot json) t) '((oneshot . t))))))
         (setq fake--convs (append fake--convs (list conv)))
         (fake--reply conn "201 Created" "application/json" (fake--json conv))))
+     ((string-match "\\`POST /conversations/\\([^/ ]+\\)/messages " head)
+      (let ((id (match-string 1 head)))
+        (setq fake--convs (seq-remove (lambda (c) (and (equal (alist-get 'id c) id)
+                                                       (eq (alist-get 'oneshot c) t)))
+                                      fake--convs))
+        (fake--reply conn "202 Accepted" "application/json" "{\"ok\":true}")))
      ((string-match "\\`PUT /conversations/\\([^/ ]+\\)/folder " head)
       (let ((id (match-string 1 head)) (folder (alist-get 'folderId json)))
         (setq fake--placements (assoc-delete-all id fake--placements))

@@ -9,7 +9,8 @@
 ;; bridge asks this Emacs for auth headers through emacsclient, so login and
 ;; refresh stay in `scooter-auth'.  In a Scooter shell, `find-file' starts in
 ;; the conversation's sandbox over Tramp, and /workspace paths in the shell
-;; open the sandbox file.
+;; open the sandbox file.  A shell on a one-shot says so in its header, and
+;; goes read-only when the bridge reports the conversation deleted.
 
 ;;; Code:
 
@@ -21,6 +22,7 @@
 (require 'scooter-http)
 (require 'scooter-install)
 (require 'scooter-list)
+(require 'scooter-oneshot)
 
 (declare-function agent-shell-make-agent-config "agent-shell")
 (declare-function agent-shell-start "agent-shell")
@@ -28,6 +30,8 @@
 (declare-function agent-shell--format-buffer-name "agent-shell")
 (declare-function agent-shell--project-name "agent-shell")
 (declare-function agent-shell-subscribe-to "agent-shell")
+(declare-function agent-shell--shutdown "agent-shell")
+(declare-function agent-shell--update-header-and-mode-line "agent-shell")
 (declare-function scooter-tramp-file-name "scooter-tramp")
 (defvar agent-shell-agent-configs)
 (defvar agent-shell--state)
@@ -119,6 +123,7 @@ TITLE names the buffer; PROJECT is as in `scooter-acp-arguments'."
         :command (scooter-install-program (car scooter-acp-command))
         :command-params (scooter-acp-arguments server :project project)
         :context-buffer buffer))
+     :notification-handler #'scooter-agent-shell--on-notification
      :install-instructions "Install the bridge: nix profile install github:chadac-me/scooter-mode")))
 
 ;;;; Buffer names
@@ -129,6 +134,7 @@ A buffer the user renamed keeps its name."
   (when-let* ((conv (scooter-agent-shell-conversation))
               (reply (ignore-errors
                        (scooter-request (car conv) "GET" (format "/conversations/%s" (cadr conv)))))
+              ((progn (scooter-oneshot-note (car conv) reply) t))
               (title (alist-get 'title reply))
               (old (map-nested-elt agent-shell--state '(:agent-config :buffer-name)))
               (new (scooter-agent-shell-name (car conv) (scooter-slug title)))
@@ -147,6 +153,57 @@ A buffer the user renamed keeps its name."
                               :on-event (lambda (_) (scooter-agent-shell-retitle)))))
 
 (add-hook 'agent-shell-mode-hook #'scooter-agent-shell--watch-title)
+
+;;;; One-shots
+
+(defvar-local scooter-agent-shell--deleted nil
+  "Non-nil once the bridge reports this shell's conversation deleted.")
+
+(defun scooter-agent-shell--oneshot-label ()
+  "Return this shell's one-shot header label, or nil."
+  (when-let* ((conv (scooter-agent-shell-conversation)))
+    (cond (scooter-agent-shell--deleted
+           (propertize (concat scooter-oneshot-icon " one-shot, cleaned up: read-only ")
+                       'face 'scooter-oneshot 'help-echo scooter-oneshot-help))
+          ((scooter-oneshot-p (car conv) (cadr conv))
+           (propertize (concat scooter-oneshot-icon " one-shot ")
+                       'face 'scooter-oneshot 'help-echo scooter-oneshot-help)))))
+
+(defun scooter-agent-shell--mark-header (&rest _)
+  "Put the one-shot label in front of agent-shell's header."
+  (when-let* ((label (scooter-agent-shell--oneshot-label)))
+    (setq header-line-format (list label header-line-format))))
+
+(advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--mark-header)
+
+(defun scooter-agent-shell--on-notification (event)
+  "Handle the bridge's own session updates in EVENT; non-nil if handled."
+  (when (equal (map-nested-elt (map-elt event :acp-notification) '(params update sessionUpdate))
+               "scooter_conversation_deleted")
+    (when-let* ((buf (map-elt (map-elt event :state) :buffer))
+                ((buffer-live-p buf)))
+      (with-current-buffer buf (scooter-agent-shell--deleted)))
+    t))
+
+(defun scooter-agent-shell--deleted ()
+  "Make this shell read-only after its conversation was deleted."
+  (unless scooter-agent-shell--deleted
+    (setq scooter-agent-shell--deleted t)
+    ;; The bridge has stopped following; nothing more will arrive.
+    (ignore-errors (agent-shell--shutdown))
+    (let ((inhibit-read-only t))
+      (save-excursion
+        (goto-char (point-max))
+        (insert (propertize (concat "\n" scooter-oneshot-icon
+                                    " This conversation was cleaned up when its run ended."
+                                    " The shell is read-only.\n")
+                            'font-lock-face 'scooter-oneshot 'face 'scooter-oneshot
+                            'help-echo scooter-oneshot-help))))
+    (setq buffer-read-only t)
+    (if (fboundp 'agent-shell--update-header-and-mode-line)
+        (ignore-errors (agent-shell--update-header-and-mode-line))
+      (scooter-agent-shell--mark-header))
+    (force-mode-line-update)))
 
 ;;;; Sandbox files
 

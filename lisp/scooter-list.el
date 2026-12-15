@@ -16,6 +16,9 @@
 ;; kanban boards last among them, then Recent.  A conversation's folder
 ;; comes from GET /folders' placements; a board is a locked folder whose
 ;; stages are its subfolders, and RET on it opens `scooter-kanban'.
+;;
+;; One-shots, deleted once their run ends, are marked ↯ and grouped
+;; under Recent in their own One-shot heading; `O' hides them.
 
 ;;; Code:
 
@@ -25,13 +28,14 @@
 (require 'scooter-http)
 (require 'scooter-link)
 (require 'scooter-version)
+(require 'scooter-oneshot)
 (require 'transient)
 (require 'url-util)
 
 (defvar scooter-auth-quiet)
 
 (declare-function scooter-open "scooter" (server id))
-(declare-function scooter-new "scooter" (server text &optional model))
+(declare-function scooter-new "scooter" (server text &optional model oneshot))
 (autoload 'scooter-dispatch "scooter" nil t)
 (autoload 'scooter-sandbox "scooter-conversation" nil t)
 (autoload 'scooter-web-services "scooter-conversation" nil t)
@@ -98,6 +102,11 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
 (defcustom scooter-list-folds-file (locate-user-emacs-file "scooter-list-folds.eld")
   "File remembering which folders the folder view shows folded."
   :type 'file
+  :group 'scooter)
+
+(defcustom scooter-list-show-oneshots t
+  "Non-nil shows one-shot conversations in `scooter-list'.  `O' toggles."
+  :type 'boolean
   :group 'scooter)
 
 (defconst scooter-list-max-folder-depth 3
@@ -193,6 +202,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
   "R" #'scooter-list-rename-folder
   "D" #'scooter-list-delete-folder
   "I" #'scooter-toggle-link-icons
+  "O" #'scooter-list-toggle-oneshots
   "?" #'scooter-list-dispatch)
 
 (define-derived-mode scooter-list-mode magit-section-mode "Scooter"
@@ -229,9 +239,10 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
     ("D" "Delete folder" scooter-list-delete-folder)
     ("F" "Folders / table" scooter-list-toggle-view)]
    ["List"
-    ("c" "New (in the folder at point)" scooter-list-new)
+    ("c" "New (in the folder at point; C-u: one-shot)" scooter-list-new)
     ("g" "Refresh" scooter-list-refresh)
     ("I" "PR icons on/off" scooter-toggle-link-icons)
+    ("O" "One-shots shown/hidden" scooter-list-toggle-oneshots)
     ("S" "More Scooter commands" scooter-dispatch)]])
 
 ;;;###autoload
@@ -255,11 +266,12 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
 (defun scooter-list--fetch (server)
   "Return SERVER's conversations, or an error string."
   (condition-case err
-      (prog1 (cl-sort (seq-remove (lambda (c) (alist-get 'parentId c))
-                                  (scooter-request server "GET" "/conversations"))
-                      #'> :key (lambda (c) (or (alist-get 'lastActivityAt c) 0)))
-        (scooter-whoami server t)
-        (scooter-server-version server))
+      (let ((rows (scooter-request server "GET" "/conversations")))
+        (mapc (lambda (c) (scooter-oneshot-note server c)) rows)
+        (prog1 (cl-sort (seq-remove (lambda (c) (alist-get 'parentId c)) rows)
+                        #'> :key (lambda (c) (or (alist-get 'lastActivityAt c) 0)))
+          (scooter-whoami server t)
+          (scooter-server-version server)))
     (error (error-message-string err))))
 
 (defconst scooter-list--columns
@@ -325,8 +337,16 @@ The space is a display stop, so columns align in proportional fonts too."
   (pcase-let ((`(,_ ,icon ,face) (assq (scooter-list-status conv) scooter-list--statuses)))
     (propertize icon 'font-lock-face face 'help-echo (scooter-list--state conv t))))
 
+(defvar-local scooter-list--server nil
+  "The server whose rows are being drawn.")
+
 (defun scooter-list--col-title (conv)
-  "Title cell for CONV, falling back to its short id."
+  "Title cell for CONV, falling back to its short id; one-shots are marked."
+  (concat (if (scooter-oneshot-p scooter-list--server conv) (concat (scooter-oneshot-mark) " ") "")
+          (scooter-list--title-text conv)))
+
+(defun scooter-list--title-text (conv)
+  "CONV's title, or what stands in for it."
   (let ((title (alist-get 'title conv)))
     (cond ((scooter-list-draft-p conv)
            (propertize "New conversation (draft)" 'font-lock-face 'scooter-list-draft
@@ -423,7 +443,9 @@ Insert nothing when the last field is empty."
       (scooter-list--insert-detail
        "created" (format "%s (%s ago)" (scooter-list--date created) (scooter-list--age created))))
     (scooter-list--insert-detail
-     "state" (string-join (delq nil (list (scooter-list--state conv) (alist-get 'visibility conv)))
+     "state" (string-join (delq nil (list (scooter-list--state conv) (alist-get 'visibility conv)
+                                          (and (scooter-oneshot-p server conv)
+                                               (propertize "one-shot" 'help-echo scooter-oneshot-help))))
                           " · "))
     (scooter-list--insert-detail "owner" (alist-get 'owner conv))
     (dolist (link (scooter-list--links conv))
@@ -596,14 +618,21 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
         (dolist (f (append (seq-remove (lambda (f) (member (alist-get 'id f) boards)) tops)
                            (seq-filter (lambda (f) (member (alist-get 'id f) boards)) tops)))
           (scooter-list--insert-folder server info f homes "  "))))
+    (scooter-list--insert-recent server (alist-get nil homes))))
+
+(defun scooter-list--insert-recent (server convs)
+  "Insert SERVER's unfiled CONVS: Recent, then One-shot."
+  (let ((oneshots (seq-filter (lambda (c) (scooter-oneshot-p server c)) convs)))
     (scooter-list--insert-group server 'recent "" "Recent"
-                                (scooter-list--drafts-last (alist-get nil homes)))))
+                                (scooter-list--drafts-last (seq-difference convs oneshots #'eq)))
+    (scooter-list--insert-group server 'oneshot (concat scooter-oneshot-icon " ") "One-shot"
+                                oneshots)))
 
 (defun scooter-list--insert-table (server convs)
   "Insert SERVER's CONVS, starred ones first."
   (let ((starred (seq-group-by (lambda (c) (eq (alist-get 'starred c) t)) convs)))
     (scooter-list--insert-group server 'starred "★ " "Starred" (alist-get t starred))
-    (scooter-list--insert-group server 'recent "" "Recent" (alist-get nil starred))))
+    (scooter-list--insert-recent server (alist-get nil starred))))
 
 ;;;; Remembered folds
 
@@ -649,9 +678,16 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
         (with-temp-file scooter-list-folds-file
           (prin1 folds (current-buffer)))))))
 
-(defun scooter-list--insert-server (server convs)
-  "Insert SERVER's heading and CONVS, or the error string CONVS."
-  (let ((info (alist-get server scooter-list--folders)))
+(defun scooter-list--shown (server convs)
+  "Return SERVER's CONVS less the one-shots, when they are hidden."
+  (if (or scooter-list-show-oneshots (stringp convs)) convs
+    (seq-remove (lambda (c) (scooter-oneshot-p server c)) convs)))
+
+(defun scooter-list--insert-server (server all)
+  "Insert SERVER's heading and conversations ALL, or the error string ALL."
+  (let ((info (alist-get server scooter-list--folders))
+        (convs (scooter-list--shown server all)))
+    (setq scooter-list--server server)
     (magit-insert-section (scooter-server-section server)
       (magit-insert-heading
         (propertize (format "%s" server) 'font-lock-face 'scooter-list-server)
@@ -660,7 +696,12 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
         (propertize (scooter-whoami-label server) 'font-lock-face 'scooter-list-dim)
         (propertize (if (stringp convs) "  unreachable"
                       (format "  %d conversation%s" (length convs) (if (= (length convs) 1) "" "s")))
-                    'font-lock-face 'scooter-list-dim))
+                    'font-lock-face 'scooter-list-dim)
+        (if (and (listp all) (/= (length all) (length convs)))
+            (propertize (format ", %d one-shot%s hidden (O shows)" (- (length all) (length convs))
+                                (if (= (- (length all) (length convs)) 1) "" "s"))
+                        'font-lock-face 'scooter-list-dim)
+          ""))
       (cond
        ((stringp convs)
         (insert "  " (propertize convs 'font-lock-face 'error) "\n"))
@@ -826,23 +867,27 @@ On a board, open it in `scooter-kanban'; on a folder, fold or unfold it."
             (scooter-list--board-of (alist-get server scooter-list--folders) (alist-get 'id folder)))
     (user-error "%s is managed by Scooter, not by you" (alist-get 'name folder))))
 
-(defun scooter-list-new (text)
+(defun scooter-list-new (text &optional oneshot)
   "Start a conversation with TEXT on the server at point.
 In a folder, start an empty one filed there, and open it: it is filed
-before its first message, typed in the shell, so that run sees its folder."
+before its first message, typed in the shell, so that run sees its folder.
+With ONESHOT, interactively a prefix argument, it is a one-shot."
   (interactive (list (and (not (scooter-list--folder-at-point))
                           (if (scooter-list--section-up 'scooter-board-section)
                               (user-error "RET opens the board; `c' on a stage there adds a card")
-                            (read-string "New conversation: ")))))
+                            (read-string (if current-prefix-arg "New one-shot: " "New conversation: "))))
+                     (and current-prefix-arg t)))
   (if-let* ((at (scooter-list--folder-at-point)))
-      (scooter-list--new-in (car at) (cdr at))
-    (scooter-new (scooter-list--server-at-point) text)))
+      (scooter-list--new-in (car at) (cdr at) oneshot)
+    (scooter-new (scooter-list--server-at-point) text nil oneshot)))
 
-(defun scooter-list--new-in (server folder)
-  "Start an empty conversation on SERVER filed in FOLDER, and open it."
+(defun scooter-list--new-in (server folder &optional oneshot)
+  "Start an empty conversation on SERVER filed in FOLDER, and open it.
+With ONESHOT, it is a one-shot."
   (let* ((model (scooter-server-get server :model))
-         (id (alist-get 'id (scooter-request server "POST" "/conversations"
-                                             (and model `((model . ,model)))))))
+         (body (and model `((model . ,model))))
+         (id (alist-get 'id (if oneshot (scooter-oneshot-create server body)
+                              (scooter-request server "POST" "/conversations" body)))))
     (scooter-list--file server id (alist-get 'id folder))
     (revert-buffer)
     (scooter-open server id)
@@ -935,6 +980,13 @@ conversations go back to Recent."
                        (concat (format "/folders/%s" (url-hexify-string (alist-get 'id folder)))
                                (if subfolders "?subfolders=delete" "")))
       (revert-buffer))))
+
+(defun scooter-list-toggle-oneshots ()
+  "Show or hide one-shot conversations."
+  (interactive)
+  (setq scooter-list-show-oneshots (not scooter-list-show-oneshots))
+  (scooter-list--render scooter-list--data)
+  (message "One-shots %s" (if scooter-list-show-oneshots "shown" "hidden")))
 
 (defun scooter-list-toggle-view ()
   "Switch this list between the folder view and the flat table."
