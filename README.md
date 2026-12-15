@@ -441,6 +441,14 @@ reconnect. If the command prints `null`, a sign-in is already open elsewhere
 prompting twice. Requests other than streams give up after
 `--request-timeout` (15s) and name the server.
 
+Scooter also serves a conversation as an ACP agent itself, over a WebSocket at
+`/c/<id>/_scooter/acp`. That endpoint is made for an editor panel inside the
+conversation's own pages: it serves one existing conversation, signs in with the
+browser's cookie, takes no images, offers no model option, replays only the last
+turn, and leaves approvals it can't draw to the web chat. So the bridge keeps
+translating AG-UI and REST itself; MCP tool titles drop their `mcp__<server>__`
+prefix as the endpoint's do (`bash: ls`, not `mcp__sandbox__bash: ls`).
+
 Prebuilt static binaries for Linux and macOS (amd64, arm64) are attached to
 each [GitHub release](https://github.com/chadac-me/scooter-mode/releases), with
 `SHA256SUMS`; `scooter version` prints the release. Or run it with Nix:
