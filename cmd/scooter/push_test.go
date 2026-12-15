@@ -8,12 +8,15 @@ import (
 )
 
 // kinds lists the session/update kinds received, in order.
+// kinds lists the updates sent, less the run status ones.
 func (tc *testClient) kinds() []string {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	var out []string
 	for _, u := range tc.updates {
-		out = append(out, u["sessionUpdate"].(string))
+		if k := u["sessionUpdate"].(string); k != "scooter_run_status" {
+			out = append(out, k)
+		}
 	}
 	return out
 }

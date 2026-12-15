@@ -174,20 +174,33 @@ A buffer the user renamed keeps its name."
                        'face 'scooter-oneshot 'help-echo scooter-oneshot-help)))))
 
 (defun scooter-agent-shell--mark-header (&rest _)
-  "Put the one-shot label in front of agent-shell's header."
-  (when-let* ((label (scooter-agent-shell--oneshot-label)))
-    (setq header-line-format (list label header-line-format))))
+  "Put the one-shot and run status labels in front of agent-shell's header."
+  (when-let* ((labels (delq nil (list (scooter-agent-shell--oneshot-label)
+                                      (scooter-agent-shell--run-label)))))
+    (setq header-line-format (append labels (list header-line-format)))))
 
 (advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--mark-header)
 
 (defun scooter-agent-shell--on-notification (event)
   "Handle the bridge's own session updates in EVENT; non-nil if handled."
-  (when (equal (map-nested-elt (map-elt event :acp-notification) '(params update sessionUpdate))
-               "scooter_conversation_deleted")
-    (when-let* ((buf (map-elt (map-elt event :state) :buffer))
-                ((buffer-live-p buf)))
-      (with-current-buffer buf (scooter-agent-shell--deleted)))
-    t))
+  (let ((update (map-nested-elt (map-elt event :acp-notification) '(params update)))
+        (buf (map-elt (map-elt event :state) :buffer)))
+    (pcase (map-elt update 'sessionUpdate)
+      ("scooter_conversation_deleted"
+       (when (buffer-live-p buf)
+         (with-current-buffer buf (scooter-agent-shell--deleted)))
+       t)
+      ("scooter_run_status"
+       (when (buffer-live-p buf)
+         (with-current-buffer buf (scooter-agent-shell--set-run-status update)))
+       t))))
+
+(defun scooter-agent-shell--refresh-header ()
+  "Redraw this shell's header."
+  (if (fboundp 'agent-shell--update-header-and-mode-line)
+      (ignore-errors (agent-shell--update-header-and-mode-line))
+    (scooter-agent-shell--mark-header))
+  (force-mode-line-update))
 
 (defun scooter-agent-shell--deleted ()
   "Make this shell read-only after its conversation was deleted."
@@ -204,10 +217,81 @@ A buffer the user renamed keeps its name."
                             'font-lock-face 'scooter-oneshot 'face 'scooter-oneshot
                             'help-echo scooter-oneshot-help))))
     (setq buffer-read-only t)
-    (if (fboundp 'agent-shell--update-header-and-mode-line)
-        (ignore-errors (agent-shell--update-header-and-mode-line))
-      (scooter-agent-shell--mark-header))
-    (force-mode-line-update)))
+    (scooter-agent-shell--refresh-header)))
+
+;;;; Run status
+
+(defface scooter-run-starting '((t :inherit shadow))
+  "Face of a shell's header while its run starts."
+  :group 'scooter)
+
+(defface scooter-run-stalled '((t :inherit warning))
+  "Face of a shell's header while its run is stalled or retrying."
+  :group 'scooter)
+
+(defvar-local scooter-agent-shell--run-status nil
+  "This shell's run state: an alist of status, label, message, attempt, max.
+The bridge sends it as scooter_run_status.  A stall's label and message
+outlive the retries that follow it, until the run ends.")
+
+(defun scooter-agent-shell--set-run-status (update)
+  "Record the bridge's scooter_run_status UPDATE and redraw the header."
+  (let ((status (map-elt update 'status))
+        (old scooter-agent-shell--run-status))
+    (setq scooter-agent-shell--run-status
+          (pcase status
+            ((or 'nil "") nil)
+            ("stalled" (list (cons 'status status)
+                             (cons 'label (map-elt update 'label))
+                             (cons 'message (map-elt update 'message))))
+            ("retrying" (append (list (cons 'status status)
+                                      (cons 'attempt (map-elt update 'attempt))
+                                      (cons 'max (map-elt update 'max)))
+                                (seq-filter (lambda (c) (memq (car c) '(label message))) old)))
+            (_ (cons (cons 'status status) (assq-delete-all 'status (copy-alist old))))))
+    (scooter-agent-shell--refresh-header)))
+
+(defun scooter-agent-shell--run-text ()
+  "Return this shell's run state as a sentence, or nil when it has none."
+  (when-let* ((s scooter-agent-shell--run-status))
+    (let-alist s
+      (string-join
+       (delq nil (list (and .label (format "%s: %s" .label .message))
+                       (and .attempt (format "Retrying (%s/%s)." .attempt .max))
+                       (and (equal .status "starting") (not .label)
+                            "Starting: waiting for the sandbox, MCP servers and agent session.")))
+       " "))))
+
+(defun scooter-agent-shell--run-label ()
+  "Return this shell's run status header label, or nil."
+  (when-let* ((s scooter-agent-shell--run-status))
+    (let-alist s
+      (propertize (concat (cond (.attempt (format "⟳ %s, retrying %s/%s" (or .label "Stalled") .attempt .max))
+                                (.label (concat "⚠ " .label))
+                                (t "◷ Starting…"))
+                          " ")
+                  'face (if .label 'scooter-run-stalled 'scooter-run-starting)
+                  'help-echo (concat (scooter-agent-shell--run-text)
+                                     (substitute-command-keys
+                                      "\n\\[scooter-run-status] shows this again."))))))
+
+(defun scooter-agent-shell--status-buffer ()
+  "Return the Scooter shell to report on: this one, else the latest waiting one."
+  (if (scooter-agent-shell--server)
+      (current-buffer)
+    (seq-find (lambda (b) (buffer-local-value 'scooter-agent-shell--run-status b))
+              (buffer-list))))
+
+;;;###autoload
+(defun scooter-run-status ()
+  "Say what this Scooter shell's run is waiting on, as the server put it.
+Outside a Scooter shell, report on the most recent shell that is waiting."
+  (interactive)
+  (let ((buf (or (scooter-agent-shell--status-buffer)
+                 (user-error "Scooter: no shell is waiting on its run"))))
+    (message "%s: %s" (buffer-name buf)
+             (or (with-current-buffer buf (scooter-agent-shell--run-text))
+                 "not waiting on anything"))))
 
 ;;;; Expired linked accounts
 
