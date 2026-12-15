@@ -107,6 +107,7 @@ Example:
 (defconst scooter-server-session-features
   '(("\\`/contrib-api/kanban/\\|\\`/conversations/[^/]+/contrib-api/kanban/" . "The kanban board")
     ("\\`/contrib-api/apikeys/" . "Managing API keys")
+    ("\\`/contrib-api/\\(?:github\\|gitlab\\)/" . "Linked accounts")
     ("\\`/user-skills" . "Personal skills")
     ("\\`/user-hooks" . "Hooks")
     ("\\`/conversations/events" . "Live updates")

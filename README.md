@@ -202,6 +202,17 @@ L`) instead pastes a key or mints one: it borrows a session from the
 browser `:browser` names (or a pasted cookie) for that one request, then
 saves and uses the new key and forgets the session.
 
+`C-c s n` (`scooter-connections`) lists the accounts you can link on a
+server, as in Settings: one row per GitHub profile that lets you link
+your own account, and GitLab. Scooter acts as the linked account in your
+private conversations. `RET` links the row at point in the browser and
+waits until you finish, `t` links a personal access token instead, `D`
+unlinks, `g` refreshes. When a shell opens and a linked account has
+expired, the shell says so and offers a button that links it again;
+set `scooter-agent-shell-note-expired-accounts` to nil to turn that off.
+Scooter keeps your own links only for GitHub and GitLab; other services
+use the deployment's credentials, so they don't appear here.
+
 ### Kanban boards
 
 `C-c s K` (`scooter-kanban`) shows the boards of the server's kanban

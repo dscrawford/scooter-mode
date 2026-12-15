@@ -34,6 +34,8 @@
 (defconst scooter-version-features
   '(("\\`\\(?:/conversations/[^/]+\\)?/contrib-api/kanban/" "The kanban board" contrib "kanban")
     ("\\`/contrib-api/apikeys/" "Managing API keys" contrib "apikeys")
+    ("\\`/contrib-api/github/" "Linking GitHub accounts" contrib "github")
+    ("\\`/contrib-api/gitlab/" "Linking GitLab accounts" contrib "gitlab")
     ("\\`/\\(?:roles\\|users\\)\\(?:[/?]\\|\\'\\)" "The Admin Area" release "1.6.0"))
   "Routes that may be missing, as (REGEXP FEATURE KIND PROVIDER).
 KIND `contrib' names the contrib PROVIDER that serves the route;
