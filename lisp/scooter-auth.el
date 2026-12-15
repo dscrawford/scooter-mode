@@ -66,7 +66,7 @@ RETRY non-nil means the last headers hit the auth wall."
     (`(nil) nil)
     (`(cookie . ,_) `(("Cookie" . ,(concat (scooter-auth--cookie-name server) "="
                                            (scooter-auth--cookie server)))))
-    (`(api-key) `(("Authorization" . ,(concat "Bearer " (scooter-auth--api-key server)))))
+    (`(api-key . ,_) `(("Authorization" . ,(concat "Bearer " (scooter-auth--api-key server)))))
     (`(oidc . ,opts) `(("Authorization" . ,(concat "Bearer " (scooter-auth--id-token server opts)))))
     (other (user-error "Scooter[%s]: unknown :auth %S" server other))))
 
