@@ -46,6 +46,15 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   but never sent shows as "New conversation (draft)". `F` switches to the
   flat table (`scooter-list-view`). When the sign-in can't see which
   folder holds what (an API key), the list shows the table.
+- Links read as the web UI's chips: `GitHub PR #12: Fix login`, `GitLab MR
+  !4`, `Jira issue ABC-1`, `Slack thread`, `Confluence page: Runbook`, each
+  after its source's icon (from
+  [nerd-icons](https://github.com/rainstormstudio/nerd-icons.el) when
+  installed, else a dot in its colour). The list's Links column keeps just
+  the icon and `#12`, `!4` or the key. A GitHub link off github.com names
+  its host, `GitHub (ghe.corp.com)`, the only sign of which GitHub profile
+  made it. A source scooter-mode doesn't know reads as `Source kind`;
+  `scooter-link-sources` adds a label and icon for it.
 - Scooter deletes a conversation that has been idle longer than its
   folder's retention policy; a folder without one uses its parent's, and
   an unfiled conversation the server's default. Starred ones are kept.
@@ -74,12 +83,11 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   takes the pick with the shell's next message instead.
 - A linked PR or MR shows its state, as the web UI's git icons do: open
   green, draft grey, merged purple, closed red, with the state in its
-  tooltip. It shows in the Links column, a row's details, kanban cards and
-  `C-c s k`'s choices, and changes live when the forge reports a new state
-  (GitHub's webhooks record it; GitLab MRs have no state yet). With
-  [nerd-icons](https://github.com/rainstormstudio/nerd-icons.el) installed,
-  each label gets a git icon too; `I` in the list or board, or
-  `scooter-link-icons`, turns the icons off and leaves the colours.
+  tooltip and a git icon in place of the source's. It shows in the Links
+  column, a row's details, kanban cards and `C-c s k`'s choices, and
+  changes live when the forge reports a new state (GitHub's webhooks
+  record it; GitLab MRs have no state yet). `I` in the list or board, or
+  `scooter-link-icons`, turns all link icons off and leaves the colours.
 - Approvals render in the shell. The agent's questions become an
   agent-shell form (`scooter-agent-shell-forms`, on by default, turns on
   agent-shell's experimental forms in Scooter shells only; off, they

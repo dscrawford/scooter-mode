@@ -202,16 +202,7 @@ The conversation is chosen as for `scooter-sandbox'."
 
 ;;;; Links
 
-(defun scooter-conversation-link-label (link)
-  "Return LINK's label, as `scooter-list' shows it."
-  (let-alist link
-    (format "%s: %s" .source (or .title (string-replace "_" " " (or .resourceType "link"))))))
-
-(defun scooter-conversation--link-choice (link)
-  "Return LINK's completion candidate: its label, after a PR or MR's state."
-  (scooter-link-decorate link (string-join (delq nil (list (scooter-link-state-label link)
-                                                           (scooter-conversation-link-label link)))
-                                           ": ")))
+(defalias 'scooter-conversation-link-label #'scooter-link-label)
 
 ;;;###autoload
 (defun scooter-links (server id &optional copy)
@@ -221,7 +212,7 @@ prefix argument copies instead of opening."
   (interactive (append (scooter-conversation-target) (list current-prefix-arg)))
   (let* ((links (seq-filter (lambda (l) (alist-get 'url l))
                             (alist-get 'links (scooter-request server "GET" (scooter-conversation--path id "/links")))))
-         (table (or (mapcar (lambda (l) (cons (scooter-conversation--link-choice l) (alist-get 'url l))) links)
+         (table (or (mapcar (lambda (l) (cons (scooter-link-label l) (alist-get 'url l))) links)
                     (user-error "No links on this conversation")))
          (url (cdr (assoc (completing-read (if copy "Copy link: " "Open link: ") table nil t) table))))
     (if copy
