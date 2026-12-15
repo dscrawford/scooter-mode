@@ -35,6 +35,7 @@
 (declare-function agent-shell--shutdown "agent-shell")
 (declare-function agent-shell--update-header-and-mode-line "agent-shell")
 (declare-function agent-shell--update-fragment "agent-shell")
+(declare-function agent-shell--send-permission-response "agent-shell")
 (declare-function scooter-tramp-file-name "scooter-tramp")
 (defvar agent-shell-agent-configs)
 (defvar agent-shell--state)
@@ -251,6 +252,103 @@ The note has a button into `scooter-connections' to link them again."
 
 (advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--check-accounts)
 
+;;;; Answering permission requests together
+
+(defconst scooter-agent-shell--answer-kinds
+  '(("allow_always" . "Allow for its time")
+    ("allow_once" . "Allow once")
+    ("reject_once" . "Deny"))
+  "The answers to give every open request, by ACP option kind.
+Scooter's permission asks offer Allow once (when the call can be retried
+once), Allow for the rule's time, in this conversation only, and Deny.")
+
+(defun scooter-agent-shell--open-requests ()
+  "Return this shell's unanswered permission requests, oldest first.
+Each is (TOOL-CALL-ID . TOOL-CALL)."
+  (reverse (seq-filter (lambda (entry) (map-elt (cdr entry) :permission-request-id))
+                       (map-elt agent-shell--state :tool-calls))))
+
+(defun scooter-agent-shell--with-requests ()
+  "Return the live Scooter shells with unanswered permission requests."
+  (seq-filter (lambda (buffer)
+                (with-current-buffer buffer
+                  (and (scooter-agent-shell--server) (scooter-agent-shell--open-requests))))
+              (buffer-list)))
+
+(defun scooter-agent-shell--request-shell ()
+  "Return the Scooter shell to answer requests in.
+That is this one, else the only shell with open requests, else one read."
+  (if (scooter-agent-shell--server)
+      (current-buffer)
+    (pcase (scooter-agent-shell--with-requests)
+      ('() (user-error "Scooter: no shell has open permission requests"))
+      (`(,only) only)
+      (shells (get-buffer (completing-read "Answer requests in: " (mapcar #'buffer-name shells) nil t))))))
+
+(defun scooter-agent-shell-answer-permissions (kind &optional buffer)
+  "Give every open permission request in this Scooter shell the answer KIND.
+KIND is an ACP option kind: \"allow_always\" allows each request for the
+time its card shows, \"allow_once\" lets each blocked call retry once, and
+\"reject_once\" denies them.  A request that doesn't offer KIND stays
+open.  Use it when the agent asks ahead for several things at once.
+Outside a Scooter shell, it picks one with open requests; BUFFER, when
+given, is that shell."
+  (interactive
+   (let* ((buffer (scooter-agent-shell--request-shell))
+          (offered (with-current-buffer buffer
+                     (seq-uniq (mapcan (lambda (entry)
+                                         (mapcar (lambda (a) (map-elt a :kind))
+                                                 (map-elt (cdr entry) :permission-actions)))
+                                       (scooter-agent-shell--open-requests)))))
+          (choices (seq-filter (lambda (c) (member (car c) offered)) scooter-agent-shell--answer-kinds)))
+     (unless choices (user-error "Scooter: no open permission request in %s" buffer))
+     (list (car (rassoc (completing-read "Answer every request: " (mapcar #'cdr choices) nil t)
+                        choices))
+           buffer)))
+  (with-current-buffer (or buffer (current-buffer))
+    (unless (scooter-agent-shell--server) (user-error "Scooter: not a Scooter shell"))
+    (let* ((state agent-shell--state)
+           (label (or (cdr (assoc kind scooter-agent-shell--answer-kinds)) kind))
+           (open (scooter-agent-shell--open-requests))
+           (answers (delq nil (mapcar (lambda (entry)
+                                        (when-let* ((action (seq-find (lambda (a) (equal (map-elt a :kind) kind))
+                                                                      (map-elt (cdr entry) :permission-actions))))
+                                          (list (car entry) (cdr entry) action)))
+                                      open))))
+      (cond
+       ((null answers) (user-error "Scooter: no open request offers %s" label))
+       ((not (y-or-n-p (format "%s for %d request%s:\n%s\n? " label (length answers)
+                               (if (cdr answers) "s" "")
+                               (mapconcat (lambda (a) (concat "  " (or (map-elt (nth 1 a) :title) (car a))))
+                                          answers "\n"))))
+        nil)
+       (t
+        (pcase-dolist (`(,id ,call ,action) answers)
+          (agent-shell--send-permission-response
+           :client (map-elt state :client)
+           :request-id (map-elt call :permission-request-id)
+           :option-id (map-elt action :option-id)
+           :state state
+           :tool-call-id id))
+        (let ((left (- (length open) (length answers))))
+          (message "Scooter: %s for %d request%s%s" label (length answers) (if (cdr answers) "s" "")
+                   (if (> left 0) (format "; %d still open" left) ""))))))))
+
+(defun scooter-agent-shell--note-requests (&rest _)
+  "Say how to answer them together when several requests are open."
+  (when-let* ((n (length (scooter-agent-shell--open-requests)))
+              ((> n 1)))
+    (message "Scooter: %d requests open; %s answers them all" n
+             (substitute-command-keys "\\[scooter-agent-shell-answer-permissions]"))))
+
+(defun scooter-agent-shell--watch-requests ()
+  "Point out the bulk answer when requests pile up in a Scooter shell."
+  (when (scooter-agent-shell--server)
+    (agent-shell-subscribe-to :shell-buffer (current-buffer) :event 'permission-request
+                              :on-event #'scooter-agent-shell--note-requests)))
+
+(add-hook 'agent-shell-mode-hook #'scooter-agent-shell--watch-requests)
+
 ;;;; Sandbox files
 
 (defun scooter-agent-shell--server ()
@@ -398,13 +496,17 @@ In a remote conversation that is its Tramp name; else PATH itself."
     (when (overlay-get ov 'scooter-path) (delete-overlay ov))))
 
 (defvar-keymap scooter-agent-shell-files-mode-map
-  :doc "Keys for the sandbox's files in a Scooter shell.
+  :doc "Keys in a Scooter shell: its sandbox's files and open requests.
 Rebind them here, e.g. (keymap-set scooter-agent-shell-files-mode-map
 \"C-c f\" #\\='scooter-agent-shell-find-file)."
+  ;; y, as agent-shell's allow key; C-c C-a is comint's.
+  "C-c C-y" #'scooter-agent-shell-answer-permissions
   "<remap> <find-file>" #'scooter-agent-shell-find-file
   "C-c C-f" #'scooter-agent-shell-find-file
   ;; C-c C-d is comint's send-EOF; C-c C-j echoes C-x C-j, `dired-jump'.
-  "C-c C-j" #'scooter-agent-shell-dired)
+  "C-c C-j" #'scooter-agent-shell-dired
+  ;; i for info, as in `scooter-command-map'; C-c C-a is comint's.
+  "C-c C-i" #'scooter-session)
 
 (define-minor-mode scooter-agent-shell-files-mode
   "Open a Scooter shell's sandbox files.

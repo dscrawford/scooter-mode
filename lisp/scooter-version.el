@@ -36,6 +36,7 @@
     ("\\`/contrib-api/apikeys/" "Managing API keys" contrib "apikeys")
     ("\\`/contrib-api/github/" "Linking GitHub accounts" contrib "github")
     ("\\`/contrib-api/gitlab/" "Linking GitLab accounts" contrib "gitlab")
+    ("\\`\\(?:/conversations/[^/]+\\)?/contrib-api/mcpservers/" "Managing MCP servers" contrib "mcpservers")
     ("\\`/\\(?:roles\\|users\\)\\(?:[/?]\\|\\'\\)" "The Admin Area" release "1.6.0"))
   "Routes that may be missing, as (REGEXP FEATURE KIND PROVIDER).
 KIND `contrib' names the contrib PROVIDER that serves the route;
