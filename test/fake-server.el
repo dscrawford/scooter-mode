@@ -8,6 +8,8 @@
 ;; PATCH .../c1/title: the 403 a read-only key gets.
 ;; /contrib-api/apikeys/keys: one key k1 to list and revoke; POST makes the
 ;; key sct_good.  Each needs the "good" cookie.
+;; /contrib-api/mcpservers/catalog: one entry; POST .../servers: a 400 with
+;; mcpservers' detail; any other mcpservers route: the 404 of a contrib that's off.
 ;; /oauth2/auth: oauth2-proxy's check, 202 for the "good" cookie, else 401.
 ;; The cookie's name doesn't matter: a --cookie-name server is the same fake.
 ;; /conversations: two conversations, and POST adds an empty one, a
@@ -280,6 +282,12 @@
            (string-match-p "^Cookie: [^=\r\n]+=\\(?:good\\|admin\\|member\\)\r" head))
       (let ((v (or (getenv "FAKE_SCOOTER_VERSION") "1.6.0")))
         (fake--ok conn (if (string-empty-p v) '((build . "b1")) `((build . "b1") (version . ,v))))))
+     ((string-match-p "\\`GET /contrib-api/mcpservers/catalog " head)
+      (fake--ok conn '((servers . [((name . "fetch") (kind . "pypi") (spec . "mcp-server-fetch") (description . "Fetch a URL"))]))))
+     ((string-match-p "\\`POST /contrib-api/mcpservers/servers " head)
+      (fake--reply conn "400 Bad Request" "application/json" "{\"detail\":\"kind must be one of npm, pypi, nixpkgs\"}"))
+     ((string-match-p "\\`[A-Z]+ /contrib-api/mcpservers/" head)
+      (fake--reply conn "404 Not Found" "application/json" "{\"error\":\"no settings API for contrib 'mcpservers'\"}"))
      ((string-match-p "\\`[A-Z]+ /forbidden" head)
       (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"not your conversation\"}"))
      ((string-match-p "^Cookie: [^=\r\n]+=admin\r" head)

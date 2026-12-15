@@ -60,7 +60,7 @@
                 ("GET" "/conversations/c1/links") ("GET" "/conversations/c1/web-services?refresh=1")
                 ("POST" "/conversations/c1/resume") ("PATCH" "/conversations/c1/visibility")
                 ("GET" "/user-skills") ("DELETE" "/conversations/c1")
-                ("GET" "/contrib-api/apikeys/keys")))
+                ("GET" "/contrib-api/apikeys/keys") ("GET" "/contrib-api/mcpservers/servers")))
     (should-not (apply #'scooter-server-api-key-allows-p no))))
 
 ;;;; Failing fast, naming the feature
@@ -70,6 +70,7 @@
     (pcase-dolist (`(,method ,path ,feature)
                    '(("GET" "/contrib-api/kanban/boards" "The kanban board")
                      ("GET" "/conversations/c1/contrib-api/kanban/card" "The kanban board")
+                     ("GET" "/contrib-api/mcpservers/catalog" "Managing MCP servers")
                      ("GET" "/user-skills" "Personal skills")
                      ("GET" "/conversations/c1/links" "Links")
                      ("POST" "/conversations/c1/web-services/app/start" "Web services")
@@ -89,6 +90,8 @@
     (cl-letf (((symbol-function 'scooter-agent-shell-conversation) #'ignore))
       (should (string-match-p "The kanban board"
                               (scooter-api-keys-test--refusal (lambda () (scooter-kanban-file 'home "c1")))))
+      (should (string-match-p "MCP servers"
+                              (scooter-api-keys-test--refusal (lambda () (scooter-mcp-servers 'home)))))
       (should (string-match-p "Web services"
                               (scooter-api-keys-test--refusal (lambda () (scooter-web-services 'home "c1")))))
       (should (string-match-p "Links"

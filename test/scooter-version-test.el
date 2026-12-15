@@ -136,6 +136,8 @@ the warnings shown, oldest first."
         (scooter-version--cache (make-hash-table :test #'eq)))
     (should (equal (scooter-version-missing 'home "/contrib-api/apikeys/keys")
                    "Managing API keys needs the `apikeys' contrib, which home doesn't enable"))
+    (should (equal (scooter-version-missing 'home "/conversations/c1/contrib-api/mcpservers/servers")
+                   "Managing MCP servers needs the `mcpservers' contrib, which home doesn't enable"))
     (should (equal (scooter-version-missing 'home "/conversations/c1/contrib-api/kanban/card")
                    "The kanban board needs the `kanban' contrib, which home doesn't enable"))
     (should (equal (scooter-version-missing 'home "/roles")
