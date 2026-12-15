@@ -183,7 +183,8 @@ With nothing cached, asks the current server once, never signing in."
    ["From here"
     ("r" "New from region" scooter-new-from-region)
     ("R" "Send region" scooter-send-region)
-    ("p" "New from project" scooter-new-from-project)]
+    ("p" "New from project" scooter-new-from-project)
+    ("d" "Draw diagram at point" scooter-diagram-toggle)]
    ["Servers"
     ("S" "Default server" scooter-select-server)
     ("L" "Log in" scooter-auth-login)
@@ -210,6 +211,7 @@ With nothing cached, asks the current server once, never signing in."
   "r" #'scooter-new-from-region
   "R" #'scooter-send-region
   "p" #'scooter-new-from-project
+  "d" #'scooter-diagram-toggle
   "b" #'scooter-sandbox
   "w" #'scooter-web-services
   "k" #'scooter-links
