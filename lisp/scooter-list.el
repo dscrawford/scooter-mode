@@ -45,6 +45,7 @@
 (autoload 'scooter-set-model "scooter-conversation" nil t)
 (autoload 'scooter-kanban-goto-board "scooter-kanban")
 (autoload 'scooter-grants "scooter-grants" nil t)
+(autoload 'scooter-session "scooter-session" nil t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
 
 (defface scooter-list-awaiting '((t :inherit (warning bold)))
@@ -202,6 +203,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
   "v" #'scooter-web-services
   "l" #'scooter-links
   "G" #'scooter-grants
+  "A" #'scooter-session
   "=" #'scooter-set-model
   "g" #'scooter-list-refresh
   "F" #'scooter-list-toggle-view
@@ -236,6 +238,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
     ("m" "Sandbox…" scooter-sandbox)
     ("v" "Web services" scooter-web-services)
     ("G" "Grants and approvals" scooter-grants)
+    ("A" "Session and approvals" scooter-session)
 
     ("=" "Model" scooter-set-model)]
    ["Links"
