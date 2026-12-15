@@ -932,7 +932,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "G" #'scooter-grants
   "=" #'scooter-set-model
   "C-c C-b" #'scooter-sandbox
-  "A" #'scooter-session
+  "C-c C-i" #'scooter-session
   "g" #'scooter-kanban-refresh
   "I" #'scooter-toggle-link-icons
   "?" #'scooter-kanban-dispatch)
@@ -972,7 +972,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("k" "Stop run" scooter-list-cancel)
     ("z" "Suspend" scooter-list-suspend)
     ("C-c C-b" "Sandbox…" scooter-sandbox)
-    ("A" "Session and approvals" scooter-session)
+    ("C-c C-i" "Session and approvals" scooter-session)
     ("v" "Web services" scooter-web-services)
     ("l" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)

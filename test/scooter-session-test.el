@@ -107,7 +107,7 @@
                     "size +small: 2 CPU, 4Gi" "workspace +20Gi"
                     "restart +new size on restart" "usage +75% of context"
                     "Services (1)\n +Marimo +running +https://s.example/s/c1/app/"
-                    "Links (1)\n +github +github: #12 Fix"
+                    "Links (1)\n +github +.*GitHub (gh) PR: #12 Fix"
                     "Chats (1)\n +running +Side chat"
                     "^Approvals (3)$"
                     "! Run kubectl\\?\n +\\[a\\] Approve  \\[d\\] Deny  \\[RET\\] Allow / Deny"

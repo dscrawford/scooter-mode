@@ -138,8 +138,9 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   denies and `RET` picks any of its answers; you can't approve one that the
   approval greys out for you, and questions are answered in the shell (`o`)
   or the web UI (`w`). The answer goes to Scooter as the web UI's does, so
-  an open shell withdraws its own copy. It's `A` in `scooter-list` and on
-  the board, and `C-c C-i` in a Scooter shell; `g` refreshes it, and it
+  an open shell withdraws its own copy. It's `A` in `scooter-list`, and
+  `C-c C-i` on the board (where `A` decides a gate) and in a Scooter
+  shell; `g` refreshes it, and it
   refreshes itself when the conversation changes.
 - `C-c s c`, `C-c s r`, `C-c s p` start a conversation from a prompt, the
   region, or the current project; `C-c s R` sends the region to an existing
@@ -287,7 +288,7 @@ merged mark on a stage or board heading counts the cards whose PR has
 merged but that haven't reached the last stage. Boards, stages and cards fold like an outline: `TAB` folds the one at
 point, `M-2` folds everything to boards, `M-3` to stages and `M-4` shows
 every card; a card folds open to its description, approvals waiting (`2
-approvals waiting`), blockers, links and URL. `A` opens its `scooter-session`.
+approvals waiting`), blockers, links and URL. `C-c C-i` opens its `scooter-session`.
 The boards start folded (`scooter-kanban-fold-boards`), and a fold stays as
 you left it when the board refreshes.
 `RET` opens the card's conversation in agent-shell in another window and
