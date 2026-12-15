@@ -17,6 +17,8 @@
 ;; a folder inside it, so a card's stage is the folder its conversation is
 ;; filed in.  Moving a card files the conversation in the stage's folder,
 ;; records the move with kanban, then tells the agent, as the web UI does.
+;; A move past a stage's prompt gates first offers to have the agent make
+;; it, so it carries the gates out on the way.
 ;; Boards, stages and cards come from the kanban contrib through
 ;; /contrib-api/kanban, and refresh when /conversations/events reports a
 ;; change.
@@ -37,6 +39,7 @@
 (require 'transient)
 (require 'scooter-server)
 (require 'scooter-http)
+(require 'scooter-models)
 (require 'scooter-list)
 (require 'scooter-version)
 (require 'scooter-link)
@@ -50,6 +53,7 @@
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
 (autoload 'scooter-grants "scooter-grants" nil t)
+(declare-function scooter-set-model "scooter-conversation")
 (autoload 'scooter-kanban-edit-dispatch "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-description "scooter-kanban-edit" nil t)
 (autoload 'scooter-kanban-edit-at-point "scooter-kanban-edit" nil t)
@@ -120,6 +124,10 @@ conversation's shell; the conversation itself stays on the server.
   "Face for a card's \"Blocked by\" mark."
   :group 'scooter)
 
+(defface scooter-kanban-gate '((t :inherit font-lock-constant-face))
+  "Face for gate marks on stages and cards."
+  :group 'scooter)
+
 (defface scooter-kanban-urgent '((t :inherit (error bold)))
   "Face for the Urgent priority mark."
   :group 'scooter)
@@ -162,11 +170,11 @@ conversation's shell; the conversation itself stays on the server.
 ;;;; Model
 
 ;; A board is a plist:
-;;   :server :id :name :stages :tags :skills :cards
-;; with :stages, :tags and :skills as kanban sends them, and :cards a list of
+;;   :server :id :name :stages :tags :skills :gates :cards
+;; with :stages, :tags, :skills and :gates as kanban sends them, and :cards a list of
 ;; card plists:
 ;;   :conv (the /conversations alist) :stage (a stage id) :card :blockers
-;;   :tags (tag ids) :priority
+;;   :tags (tag ids) :priority :awaiting (ids of approval gates waiting on the user)
 
 (defvar-local scooter-kanban--servers nil
   "Servers this buffer shows.")
@@ -242,6 +250,7 @@ server has no such route.")
                (when (and (assoc id names) stages)
                  (list :server server :id id :name (cdr (assoc id names))
                        :stages stages :tags (alist-get 'tags row) :skills (alist-get 'skills row)
+                       :gates (alist-get 'gates row)
                        :cards (mapcar
                                (lambda (c)
                                  (let* ((key (scooter-kanban--key (alist-get 'id c)))
@@ -251,7 +260,8 @@ server has no such route.")
                                          :card (alist-get 'card view)
                                          :blockers (alist-get 'blockers view)
                                          :tags (alist-get 'tags view)
-                                         :priority (alist-get 'priority view))))
+                                         :priority (alist-get 'priority view)
+                                         :awaiting (alist-get 'awaiting view))))
                                mine)))))
            rows))))
 
@@ -354,6 +364,63 @@ A blocker is done once in the board's last stage, wherever it was read."
   (let ((ids (plist-get card :tags)))
     (seq-filter (lambda (tag) (member (alist-get 'id tag) ids)) (plist-get board :tags))))
 
+;;;; Gates
+
+;; A gate is a check on a stage: a card must pass it to leave the stage
+;; (`leave') or to enter it (`enter').  A `prompt' gate is carried out and
+;; answered by the card's agent; an `approval' gate waits on the user.
+;; The server checks them only on the agent's moves, never the user's.
+
+(defun scooter-kanban-gate (board id)
+  "Return BOARD's gate ID."
+  (seq-find (lambda (g) (equal (alist-get 'id g) id)) (plist-get board :gates)))
+
+(defun scooter-kanban-gates-on-the-way (board from to)
+  "Return BOARD's gates a move from stage FROM to stage TO passes.
+The leaving gates of every stage it leaves and the entering gates of
+every stage it enters, as the server counts them; a move back passes none."
+  (let* ((ids (mapcar (lambda (s) (alist-get 'id s)) (plist-get board :stages)))
+         (at (seq-position ids from))
+         (until (seq-position ids to)))
+    (when (and at until (> until at))
+      (let ((left (seq-subseq ids at until))
+            (entered (seq-subseq ids (1+ at) (1+ until))))
+        (seq-filter (lambda (g)
+                      (member (alist-get 'stage g)
+                              (if (equal (alist-get 'direction g) "enter") entered left)))
+                    (plist-get board :gates))))))
+
+(defun scooter-kanban-gates-owed (board card)
+  "Return the gates CARD on BOARD owes for its move to the next stage."
+  (let* ((ids (mapcar (lambda (s) (alist-get 'id s)) (plist-get board :stages)))
+         (next (cadr (member (plist-get card :stage) ids))))
+    (and next (scooter-kanban-gates-on-the-way board (plist-get card :stage) next))))
+
+(defun scooter-kanban-gate-agent-p (gate)
+  "Non-nil when an agent set GATE with kanban_set_gate."
+  (string-prefix-p "agent:" (or (alist-get 'added_by gate) "")))
+
+(defun scooter-kanban-gate-where (board gate)
+  "Return where GATE on BOARD sits, e.g. \"leaving Design\"."
+  (format "%s %s" (if (equal (alist-get 'direction gate) "enter") "entering" "leaving")
+          (scooter-kanban-stage-name board (alist-get 'stage gate))))
+
+(defun scooter-kanban-gate-asks (board gate)
+  "Return what GATE on BOARD asks for, as the web UI words it."
+  (if (equal (alist-get 'kind gate) "approval")
+      "your approval"
+    (let ((skill (alist-get 'name (seq-find (lambda (k) (equal (alist-get 'id k) (alist-get 'skill gate)))
+                                            (plist-get board :skills)))))
+      (if skill (format "follows board-%s" (scooter-slug skill)) "asks the agent"))))
+
+(defun scooter-kanban-error-detail (err)
+  "Return the server's reason for ERR, a `scooter-http-error', or its message.
+Kanban refuses with JSON {\"detail\": REASON}."
+  (let ((msg (if (stringp (cadr err)) (cadr err) (error-message-string err))))
+    (if (string-match "\"detail\" *: *\\(\"\\(?:[^\"\\\\]\\|\\\\.\\)*\"\\)" msg)
+        (or (ignore-errors (json-parse-string (match-string 1 msg))) msg)
+      msg)))
+
 ;;;; Rendering
 
 (defclass scooter-kanban-server-section (magit-section) ())
@@ -362,6 +429,7 @@ A blocker is done once in the board's last stage, wherever it was read."
 (defclass scooter-kanban-more-section (magit-section) ())
 (defclass scooter-kanban-tag-section (magit-section) ())
 (defclass scooter-kanban-skill-section (magit-section) ())
+(defclass scooter-kanban-gate-section (magit-section) ())
 (defclass scooter-kanban-settings-section (magit-section) ())
 (defclass scooter-kanban-user-section (magit-section) ())
 
@@ -465,6 +533,23 @@ Nil when there are none; the count and the stage are in the tooltip."
         (push (scooter-link-decorate link label 'scooter-list-link) out)))
     (and out (string-join (nreverse out) " "))))
 
+(defun scooter-kanban--gates-mark (board card)
+  "Return the mark for the gates CARD on BOARD owes to move on, or nil."
+  (when-let* ((owed (scooter-kanban-gates-owed board card)))
+    (propertize (format "Gates %d" (length owed))
+                'font-lock-face 'scooter-kanban-gate
+                'help-echo (mapconcat (lambda (g) (format "%s (%s)" (alist-get 'name g)
+                                                          (scooter-kanban-gate-asks board g)))
+                                      owed "\n"))))
+
+(defun scooter-kanban--approve-mark (board card)
+  "Return the mark for CARD's approval gates waiting on the user, or nil."
+  (when-let* ((names (delq nil (mapcar (lambda (id) (alist-get 'name (scooter-kanban-gate board id)))
+                                       (plist-get card :awaiting)))))
+    (propertize (concat "Approve: " (string-join names ", "))
+                'font-lock-face 'scooter-kanban-high
+                'help-echo "Waiting for your approval; A answers it")))
+
 (defun scooter-kanban--heading (board card)
   "Return CARD's heading lines on BOARD."
   (let* ((conv (plist-get card :conv))
@@ -488,7 +573,9 @@ Nil when there are none; the count and the stage are in the tooltip."
                                        (propertize (format "Blocked by %d" (length waiting))
                                                    'font-lock-face 'scooter-kanban-blocked
                                                    'help-echo (mapconcat (lambda (b) (alist-get 'title b))
-                                                                         waiting "\n")))))
+                                                                         waiting "\n")))
+                                  (scooter-kanban--gates-mark board card)
+                                  (scooter-kanban--approve-mark board card)))
                   " · ")))
     (concat first "\n      " second)))
 
@@ -500,6 +587,48 @@ Nil when there are none; the count and the stage are in the tooltip."
                         (format "%s (%s%s)" (alist-get 'title b) (alist-get 'stage b)
                                 (if (eq (alist-get 'done b) t) ", done" "")))
                       related "; "))))
+
+(defconst scooter-kanban-gate-states
+  '(("" scooter-list-dim "Not checked")
+    ("passed" success "Passed")
+    ("failed" error "Failed")
+    ("pending" scooter-kanban-high "Waiting for you")
+    ("approved" success "Approved")
+    ("rejected" error "Rejected"))
+  "Each gate result state: its face and label, as the web UI shows them.")
+
+(defun scooter-kanban-gate-state (gate)
+  "Return GATE's result state as a colored label, saying who answered."
+  (pcase-let* ((state (or (alist-get 'state gate) ""))
+               (`(,_ ,face ,label) (or (assoc state scooter-kanban-gate-states)
+                                       (assoc "" scooter-kanban-gate-states)))
+               ;; Agents answer prompts, the user approvals; a pending
+               ;; approval is the agent's request.
+               (by (cond ((member state '("" "pending")) nil)
+                         ((equal (alist-get 'kind gate) "approval") "you")
+                         (t "agent"))))
+    (concat (propertize label 'font-lock-face face)
+            (if by (propertize (format " by %s" by) 'font-lock-face 'scooter-list-dim) "")
+            (if-let* ((at (alist-get 'updated_at gate))
+                      ((not (string-empty-p at))))
+                (propertize (concat " · " (scooter-kanban--age at)) 'font-lock-face 'scooter-list-dim)
+              ""))))
+
+(defun scooter-kanban--insert-gate-results (board gates)
+  "Insert GATES, the details' gates the card on BOARD owes, each with its answer."
+  (when gates
+    (insert (make-string 5 ?\s) (propertize "gates to move on" 'font-lock-face 'scooter-list-dim) "\n")
+    (dolist (g gates)
+      (insert (make-string 7 ?\s) (propertize (alist-get 'name g) 'font-lock-face 'bold)
+              "  " (scooter-kanban-gate-state g)
+              (propertize (format "  %s; %s" (scooter-kanban-gate-where board g)
+                                  (scooter-kanban-gate-asks board g))
+                          'font-lock-face 'scooter-list-dim)
+              "\n")
+      (let ((note (string-trim (or (alist-get 'detail g) ""))))
+        (unless (string-empty-p note)
+          (dolist (line (split-string note "\n"))
+            (insert (make-string 9 ?\s) line "\n")))))))
 
 (defun scooter-kanban--insert-details (board card)
   "Insert CARD's details on BOARD, read when its row first folds open."
@@ -515,6 +644,7 @@ Nil when there are none; the count and the stage are in the tooltip."
                                                 (unless (equal p "none") p)))
       (scooter-kanban--related-line "blocked by" (alist-get 'blocked_by details))
       (scooter-kanban--related-line "blocking" (alist-get 'blocking details))
+      (scooter-kanban--insert-gate-results board (alist-get 'gates details))
       (let ((desc (string-trim (or (alist-get 'description details) ""))))
         (unless (string-empty-p desc)
           ;; The label is wider than the details' label column: a line of its own.
@@ -531,6 +661,18 @@ Nil when there are none; the count and the stage are in the tooltip."
     (magit-insert-section-body
       (scooter-kanban--insert-details board card))))
 
+(defun scooter-kanban--stage-gates-mark (board stage)
+  "Return \" ◆N\" when gates guard BOARD's STAGE, else \"\"."
+  (if-let* ((gates (seq-filter (lambda (g) (equal (alist-get 'stage g) stage)) (plist-get board :gates))))
+      (concat " " (propertize (format "◆%d" (length gates))
+                              'font-lock-face 'scooter-kanban-gate
+                              'help-echo (mapconcat (lambda (g) (format "%s: %s"
+                                                                        (if (equal (alist-get 'direction g) "enter")
+                                                                            "entering" "leaving")
+                                                                        (alist-get 'name g)))
+                                                    gates "\n")))
+    ""))
+
 (defun scooter-kanban--insert-stage (board stage last)
   "Insert BOARD's STAGE, folded when LAST and `scooter-kanban-fold-last-stage'."
   (let* ((id (alist-get 'id stage))
@@ -541,6 +683,7 @@ Nil when there are none; the count and the stage are in the tooltip."
       (magit-insert-heading
         (concat "  " (propertize (alist-get 'label stage) 'font-lock-face 'scooter-kanban-stage)
                 (propertize (format " (%d)" (length lane)) 'font-lock-face 'scooter-list-dim)
+                (scooter-kanban--stage-gates-mark board id)
                 (if-let* ((marks (if last (scooter-kanban--activity lane)
                                    (scooter-kanban--roll-up board lane))))
                     (concat " " marks)
@@ -551,12 +694,33 @@ Nil when there are none; the count and the stage are in the tooltip."
           (insert (propertize (format "    + %d more (RET)\n" (- (length lane) (length shown)))
                               'font-lock-face 'scooter-list-dim)))))))
 
+(defun scooter-kanban--insert-gate (board gate)
+  "Insert BOARD's GATE, its prompt folded beneath."
+  (let ((prompt (string-trim (or (alist-get 'prompt gate) ""))))
+    (magit-insert-section (scooter-kanban-gate-section (alist-get 'id gate) t)
+      (magit-insert-heading
+        (concat "    gate   " (propertize (alist-get 'name gate) 'font-lock-face 'bold)
+                (propertize (string-join
+                             (delq nil (list ""
+                                             (scooter-kanban-gate-where board gate)
+                                             (alist-get 'kind gate)
+                                             (and (equal (alist-get 'kind gate) "prompt")
+                                                  (scooter-kanban-gate-asks board gate))
+                                             (if (scooter-kanban-gate-agent-p gate) "added by an agent"
+                                               "added by you")))
+                             "  ")
+                            'font-lock-face 'scooter-list-dim)))
+      (unless (string-empty-p prompt)
+        (dolist (line (split-string prompt "\n"))
+          (insert "           " line "\n"))))))
+
 (defun scooter-kanban--insert-settings (board)
-  "Insert BOARD's tags and skills, folded."
+  "Insert BOARD's tags, skills and gates, folded."
   (magit-insert-section (scooter-kanban-settings-section (plist-get board :id) t)
     (magit-insert-heading
-      (propertize (format "  Tags and skills (%d, %d)"
-                          (length (plist-get board :tags)) (length (plist-get board :skills)))
+      (propertize (format "  Tags, skills and gates (%d, %d, %d)"
+                          (length (plist-get board :tags)) (length (plist-get board :skills))
+                          (length (plist-get board :gates)))
                   'font-lock-face 'scooter-list-dim))
     (dolist (tag (plist-get board :tags))
       (magit-insert-section (scooter-kanban-tag-section (alist-get 'id tag))
@@ -568,7 +732,9 @@ Nil when there are none; the count and the stage are in the tooltip."
                 (propertize (format "  board-%s" (scooter-slug (alist-get 'name skill)))
                             'font-lock-face 'scooter-list-dim)
                 "\n")))
-    (insert (propertize "    E edits stages, tags and skills\n" 'font-lock-face 'scooter-list-dim))))
+    (dolist (gate (plist-get board :gates))
+      (scooter-kanban--insert-gate board gate))
+    (insert (propertize "    E edits stages, tags, skills and gates\n" 'font-lock-face 'scooter-list-dim))))
 
 (defun scooter-kanban--insert-board (board)
   "Insert BOARD: its stages and cards, folded when `scooter-kanban-fold-boards'."
@@ -732,6 +898,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "!" #'scooter-kanban-toggle
   "x" #'scooter-kanban-add-blocker
   "X" #'scooter-kanban-remove-blocker
+  "A" #'scooter-kanban-decide-gate
   "+" #'scooter-kanban-more
   "N" #'scooter-kanban-new-board
   "R" #'scooter-kanban-rename-board
@@ -747,6 +914,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "v" #'scooter-web-services
   "l" #'scooter-links
   "G" #'scooter-grants
+  "=" #'scooter-set-model
   "C-c C-b" #'scooter-sandbox
   "g" #'scooter-kanban-refresh
   "I" #'scooter-toggle-link-icons
@@ -768,11 +936,12 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("o" "Show chat" scooter-kanban-display)
     ("]" "Next card's chat" scooter-kanban-next-card)
     ("[" "Previous card's chat" scooter-kanban-previous-card)
-    ("e" "Edit description, or skill at point" scooter-kanban-edit-at-point)
+    ("e" "Edit description, or skill or gate at point" scooter-kanban-edit-at-point)
     ("P" "Priority" scooter-kanban-set-priority)
     ("#" "Tags" scooter-kanban-set-tags)
     ("x" "Add blocker" scooter-kanban-add-blocker)
-    ("X" "Remove blocker" scooter-kanban-remove-blocker)]
+    ("X" "Remove blocker" scooter-kanban-remove-blocker)
+    ("A" "Approve or reject a gate" scooter-kanban-decide-gate)]
    ["Move"
     (">" "Next stage" scooter-kanban-move-right)
     ("<" "Previous stage" scooter-kanban-move-left)
@@ -789,11 +958,12 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("v" "Web services" scooter-web-services)
     ("l" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
+    ("=" "Model" scooter-set-model)
     ("b" "Browse" scooter-list-browse)]
    ["Board"
     ("c" "New conversation here (C-u: one-shot)" scooter-kanban-new)
     ("a" "Add a conversation" scooter-kanban-add)
-    ("E" "Stages, tags, skills…" scooter-kanban-edit-dispatch)
+    ("E" "Stages, tags, skills, gates…" scooter-kanban-edit-dispatch)
     ("N" "New board" scooter-kanban-new-board)
     ("R" "Rename board" scooter-kanban-rename-board)
     ("D" "Delete board" scooter-kanban-delete-board)
@@ -1233,10 +1403,47 @@ set to `tab': stepping through cards shouldn't open a tab for each one."
   "Record SERVER's card ID in STAGE at POSITION."
   (scooter-kanban-card-request server id "PUT" "card" `((column . ,stage) (position . ,position))))
 
+(defun scooter-kanban--gated-move (board card stage)
+  "Ask how CARD on BOARD should move to STAGE past prompt gates.
+Return `move' to move it now, or `asked' once its agent was asked to
+make the move itself, carrying out the gates on the way; nil without
+prompt gates.  The user's own moves are never gated, as on the web."
+  (let* ((owed (scooter-kanban-gates-on-the-way board (plist-get card :stage) stage))
+         (prompts (seq-filter (lambda (g) (equal (alist-get 'kind g) "prompt")) owed))
+         (approvals (seq-remove (lambda (g) (equal (alist-get 'kind g) "prompt")) owed))
+         (names (lambda (gs) (mapconcat (lambda (g) (format "\"%s\"" (alist-get 'name g))) gs ", "))))
+    (when prompts
+      (pcase (car (read-multiple-choice
+                   (format "%s must pass %s to reach %s%s; run them"
+                           (scooter-kanban-card-title card) (funcall names prompts)
+                           (scooter-kanban-stage-name board stage)
+                           (if approvals
+                               (format " (moving anyway counts as approving %s)" (funcall names approvals))
+                             ""))
+                   '((?a "ask the agent" "The card's agent carries the gates out and moves the card once they pass")
+                     (?m "move anyway" "Move the card now, without the gates")
+                     (?q "cancel" "Leave the card where it is"))))
+        (?a (let ((server (plist-get board :server))
+                  (id (scooter-kanban-card-id card)))
+              (condition-case err
+                  (scooter-kanban-card-request server id "POST" "card/request" `((column . ,stage)))
+                (scooter-http-error (user-error "Could not ask the agent: %s" (scooter-kanban-error-detail err))))
+              (message "Asked the agent: the card moves to %s when its gates pass"
+                       (scooter-kanban-stage-name board stage))
+              'asked))
+        (?m 'move)
+        (_ (user-error "Left where it is"))))))
+
 (defun scooter-kanban-place (board card stage index)
   "Move CARD on BOARD into STAGE before the card at INDEX of its lane.
 A move to another stage files the conversation in the stage's folder
-first and, with `scooter-kanban-announce-moves', tells its agent."
+first and, with `scooter-kanban-announce-moves', tells its agent.  A
+move past prompt gates first asks whether the agent should make it."
+  (unless (eq (scooter-kanban--gated-move board card stage) 'asked)
+    (scooter-kanban--place board card stage index)))
+
+(defun scooter-kanban--place (board card stage index)
+  "Move CARD on BOARD into STAGE before the card at INDEX, ungated."
   (let* ((server (plist-get board :server))
          (id (scooter-kanban-card-id card))
          (from (plist-get card :stage))
@@ -1347,16 +1554,15 @@ leaves the board with its conversation when its first run ends."
   (let* ((board (scooter-kanban-board-at-point))
          (stage (scooter-kanban-stage-at-point board))
          (server (plist-get board :server))
-         (body (and (scooter-server-get server :model)
-                    `((model . ,(scooter-server-get server :model)))))
-         (id (alist-get 'id (if oneshot
-                                (progn
-                                  (scooter-oneshot-check server)
-                                  (unless (y-or-n-p "A one-shot card leaves the board, deleted with \
+         (id (scooter-models-create
+              server nil
+              (and oneshot
+                   (progn
+                     (scooter-oneshot-check server)
+                     (unless (y-or-n-p "A one-shot card leaves the board, deleted with \
 its conversation, when its first run ends.  Make one? ")
-                                    (user-error "No card made"))
-                                  (scooter-oneshot-create server body))
-                              (scooter-request server "POST" "/conversations" body)))))
+                       (user-error "No card made"))
+                     t)))))
     (scooter-kanban--file board stage id)
     (scooter-kanban--after-change server id)
     (scooter-kanban-show-conversation server id t "New conversation")))
@@ -1406,6 +1612,44 @@ In a Scooter shell, file its conversation; elsewhere pick one."
     (message "Filed in %s / %s" (plist-get board :name) (scooter-kanban-stage-name board stage))))
 
 ;;;; Card details
+
+(defun scooter-kanban-decide-gate (gate approve comment)
+  "Answer the approval GATE id of the card at point: APPROVE or not, with COMMENT.
+Offers the approval gates the card's next move owes, those waiting on
+you first; approving ahead of the agent's request counts too.  The
+card's agent is told."
+  (interactive
+   (pcase-let* ((`(,board . ,card) (scooter-kanban-at-point))
+                (approvals (seq-filter (lambda (g) (equal (alist-get 'kind g) "approval"))
+                                       (scooter-kanban-gates-owed board card)))
+                (waiting (plist-get card :awaiting))
+                (table (mapcar (lambda (g) (cons (format "%s%s" (alist-get 'name g)
+                                                         (if (member (alist-get 'id g) waiting)
+                                                             " (waiting for you)" ""))
+                                                 (alist-get 'id g)))
+                               (append (seq-filter (lambda (g) (member (alist-get 'id g) waiting)) approvals)
+                                       (seq-remove (lambda (g) (member (alist-get 'id g) waiting)) approvals))))
+                (gate (cond ((null table) (user-error "No approval gate on this card's next move"))
+                            ((null (cdr table)) (cdar table))
+                            (t (cdr (assoc (completing-read "Gate: " table nil t) table)))))
+                (approve (eq (car (read-multiple-choice
+                                   (format "\"%s\"" (alist-get 'name (scooter-kanban-gate board gate)))
+                                   '((?y "approve") (?n "reject"))))
+                             ?y))
+                (comment (read-string (if approve "Comment (optional, sent to the agent): "
+                                        "Why reject it (sent to the agent): "))))
+     (when (and (not approve) (string-empty-p (string-trim comment)))
+       (user-error "A rejection needs a comment, so the agent knows what to fix"))
+     (list gate approve comment)))
+  (pcase-let ((`(,board . ,card) (scooter-kanban-at-point)))
+    (condition-case err
+        (scooter-kanban-card-request (plist-get board :server) (scooter-kanban-card-id card)
+                                     "PUT" (concat "gates/" (url-hexify-string gate))
+                                     `((decision . ,(if approve "approve" "reject")) (comment . ,comment)))
+      (scooter-http-error (user-error "%s" (scooter-kanban-error-detail err))))
+    (message "%s \"%s\"" (if approve "Approved" "Rejected")
+             (alist-get 'name (scooter-kanban-gate board gate)))
+    (scooter-kanban--after-change (plist-get board :server) (scooter-kanban-card-id card))))
 
 (defun scooter-kanban-set-priority (priority)
   "Set the card at point's PRIORITY."

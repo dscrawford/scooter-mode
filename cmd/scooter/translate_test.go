@@ -80,3 +80,25 @@ func TestReplayTurnsCapsTheReplay(t *testing.T) {
 		t.Errorf("user replay = %q", got)
 	}
 }
+
+func TestMCPToolNamesDropTheServer(t *testing.T) {
+	tr := newTranslator()
+	got := apply(tr,
+		aguiEvent{Type: "TOOL_CALL_START", ToolCallID: "t1", ToolCallName: "mcp__sandbox__bash"},
+		aguiEvent{Type: "TOOL_CALL_ARGS", ToolCallID: "t1", Delta: `{"command":"ls"}`},
+		aguiEvent{Type: "TOOL_CALL_END", ToolCallID: "t1"},
+	)
+	if got[0]["title"] != "bash" || got[0]["kind"] != "execute" || got[1]["title"] != "bash: ls" {
+		t.Errorf("updates = %v", got)
+	}
+	// "catalog" holds "cat"; only the tool's own name may pick the kind.
+	got = apply(tr, aguiEvent{Type: "TOOL_CALL_START", ToolCallID: "t2", ToolCallName: "mcp__catalog__list_tables"})
+	if got[0]["title"] != "list_tables" || got[0]["kind"] != "other" {
+		t.Errorf("tool_call = %v", got[0])
+	}
+	for _, name := range []string{"mcp__", "mcp__solo", "mcp__x__", "Bash"} {
+		if s := shortToolName(name); s != name {
+			t.Errorf("shortToolName(%q) = %q", name, s)
+		}
+	}
+}
