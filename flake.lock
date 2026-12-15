@@ -70,15 +70,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1794940349,
-        "narHash": "sha256-lQ82VQrsTLySExWiBBT6frsjITO802Hegiw6uEbuFtw=",
-        "owner": "chadac-me",
+        "lastModified": 1797371768,
+        "narHash": "sha256-8lm/UXBzHDsLWB+H442Sso4OYUMDht6AxwzB/ipf2SM=",
+        "owner": "dscrawford",
         "repo": "scooter-cli",
-        "rev": "c4d320e263713cc22c4bededc3df57ac6b02c01e",
+        "rev": "9d1861a33f2d7c48a25bf76c89ad09d8733e22bd",
         "type": "github"
       },
       "original": {
-        "owner": "chadac-me",
+        "owner": "dscrawford",
+        "ref": "feat/scooter-mode-bridge",
         "repo": "scooter-cli",
         "type": "github"
       }

@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
     systems.url = "github:nix-systems/default";
-    scooter-cli.url = "github:chadac-me/scooter-cli";
+    scooter-cli.url = "github:dscrawford/scooter-cli/feat/scooter-mode-bridge";
     scooter-cli.inputs.nixpkgs.follows = "nixpkgs";
     scooter-cli.inputs.flake-parts.follows = "flake-parts";
     scooter-cli.inputs.systems.follows = "systems";
