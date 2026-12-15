@@ -101,8 +101,18 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   Settings and tour cards, which work the web UI itself, point there. When
   Scooter says you can't approve a request (it waits on someone with a
   role, or you already approved it), the shell says why and offers only
-  Deny. Kinds with no card here show their raw data and the web UI link. A
+  Deny. Kinds with no card here list their fields and the web UI link. A
   request answered in the web UI is withdrawn from the shell.
+- Permission asks, which any provider raises when a rule says `ask`,
+  show each capability with its description and scope, how long
+  allowing lasts and the agent's reason. The buttons are the server's:
+  Allow once (when the blocked call can simply be retried), Allow for
+  the rule's time (a grant in this conversation only) and Deny. When
+  the agent asks ahead with `permissions_request`, the card's title starts
+  "Ask ahead" and says the agent is not blocked yet. When several are
+  open at once, `C-c C-y` in the shell (`C-c s a` elsewhere,
+  `scooter-agent-shell-answer-permissions`) gives them all one answer,
+  after listing them; requests that don't offer that answer stay open.
 - `C-c s b` (`scooter-sandbox`) shows the conversation's sandbox (status,
   size, visibility) and resizes, suspends or resumes, restarts, compacts,
   renames, stars or changes its visibility; `C-c s w` opens, copies, starts

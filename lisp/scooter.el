@@ -174,6 +174,7 @@ With nothing cached, asks the current server once, never signing in."
     ("f" "Find file" scooter-find-file)]
    ["This conversation"
     ("b" "Sandbox" scooter-sandbox)
+    ("a" "Answer open requests" scooter-agent-shell-answer-permissions)
     ("w" "Web services" scooter-web-services)
     ("k" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
@@ -213,6 +214,7 @@ With nothing cached, asks the current server once, never signing in."
   "p" #'scooter-new-from-project
   "d" #'scooter-diagram-toggle
   "b" #'scooter-sandbox
+  "a" #'scooter-agent-shell-answer-permissions
   "w" #'scooter-web-services
   "k" #'scooter-links
   "=" #'scooter-set-model
