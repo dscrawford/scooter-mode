@@ -24,6 +24,7 @@
 (require 'scooter-list)
 (require 'scooter-oneshot)
 (require 'scooter-diagram)
+(require 'scooter-connections)
 
 (declare-function agent-shell-make-agent-config "agent-shell")
 (declare-function agent-shell-start "agent-shell")
@@ -33,6 +34,7 @@
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell--shutdown "agent-shell")
 (declare-function agent-shell--update-header-and-mode-line "agent-shell")
+(declare-function agent-shell--update-fragment "agent-shell")
 (declare-function agent-shell--send-permission-response "agent-shell")
 (declare-function scooter-tramp-file-name "scooter-tramp")
 (defvar agent-shell-agent-configs)
@@ -206,6 +208,49 @@ A buffer the user renamed keeps its name."
         (ignore-errors (agent-shell--update-header-and-mode-line))
       (scooter-agent-shell--mark-header))
     (force-mode-line-update)))
+
+;;;; Expired linked accounts
+
+(defcustom scooter-agent-shell-note-expired-accounts t
+  "Non-nil notes, when a shell opens, linked accounts that have expired.
+The note has a button into `scooter-connections' to link them again."
+  :type 'boolean
+  :group 'scooter)
+
+(defvar-local scooter-agent-shell--accounts-checked nil
+  "Non-nil once this shell has looked for expired linked accounts.")
+
+(defun scooter-agent-shell--note-expired (server)
+  "Note SERVER's expired linked accounts above this shell's prompt."
+  (when-let* ((rows (scooter-connections-expired server))
+              ((bound-and-true-p agent-shell--state)))
+    (agent-shell--update-fragment
+     :state agent-shell--state
+     :namespace-id "scooter"
+     :block-id "expired-accounts"
+     :label-left "Linked accounts"
+     :body (scooter-connections-note rows)
+     :expanded t
+     :navigation 'never
+     :above-last-prompt t)
+    (let ((inhibit-read-only t)
+          (buffer-undo-list t))
+      (scooter-connections-buttonize server rows (point-min) (point-max)))))
+
+(defun scooter-agent-shell--check-accounts (&rest _)
+  "Once this shell's conversation is known, look for expired linked accounts."
+  (when (and scooter-agent-shell-note-expired-accounts
+             (not scooter-agent-shell--accounts-checked))
+    (when-let* ((conv (scooter-agent-shell-conversation)))
+      (setq scooter-agent-shell--accounts-checked t)
+      (let ((buf (current-buffer)))
+        (run-with-idle-timer
+         1 nil (lambda ()
+                 (when (buffer-live-p buf)
+                   (with-current-buffer buf
+                     (scooter-agent-shell--note-expired (car conv))))))))))
+
+(advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--check-accounts)
 
 ;;;; Answering permission requests together
 

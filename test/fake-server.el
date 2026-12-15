@@ -29,6 +29,8 @@
 ;; roles, and /roles, /users and the role member routes answer the admin
 ;; (adding and removing members for real) and 403 the member.
 ;; /version.json: $FAKE_SCOOTER_VERSION (default 1.6.0; empty: none).
+;; /contrib-api/{github,github/work,gitlab}/...: linked accounts, see
+;; `fake--accounts-route'.
 ;; /conversations/c1/history: a run waiting on two requests, one answered.
 ;; POST /conversations/c1/permission/ID: 204 for the open request, else 409.
 
@@ -222,11 +224,51 @@
    ((string-match-p "\\`GET /conversations/c1/approvals/k8s/r3/can-approve " head)
     (fake--reply conn "200 OK" "application/json" "{\"canApprove\":false,\"pending\":false,\"reason\":\"not_pending\"}") t)))
 
+(defvar fake--accounts
+  (list (cons "github/" '((connected . t) (kind . "oauth") (login . "octo") (name . "Octo Cat")
+                          (email . "o@x.com") (broken . :json-false) (oauth . t)))
+        (cons "github/work/" '((connected . :json-false) (oauth . :json-false)))
+        (cons "gitlab/" '((connected . t) (kind . "oauth") (login . "gl") (name . "gl")
+                          (email . "g@x.com") (broken . t) (oauth . t))))
+  "Linked accounts by contrib-api prefix, as each /account answers.")
+
+(defun fake--accounts-route (conn head json)
+  "Answer a linked-account request HEAD, its body JSON, on CONN.
+Only for the \"good\" cookie.  POST connect returns a sign-in URL and
+counts as finished on the next read; POST pat takes ghp_good."
+  (when (and (string-match-p "^Cookie: [^=\r\n]+=good\r" head)
+             (string-match "\\`\\([A-Z]+\\) /contrib-api/\\(\\(?:github\\|gitlab\\)/\\(?:work/\\)?\\)\\([a-z]+\\) "
+                           head))
+    (let* ((method (match-string 1 head)) (prefix (match-string 2 head)) (tail (match-string 3 head))
+           (cell (assoc prefix fake--accounts)))
+      (pcase (list method tail)
+        ('("GET" "connections")
+         (fake--ok conn [((name . "") (label . "GitHub") (oauth . t))
+                         ((name . "work") (label . "GitHub (ghe.x.com)") (oauth . :json-false))]))
+        ('("GET" "account") (fake--ok conn (cdr cell)))
+        ('("POST" "connect")
+         (setcdr cell `((connected . t) (kind . "oauth") (login . "gl2") (name . "GL Two")
+                        (email . "g@x.com") (broken . :json-false) (oauth . t)))
+         (fake--ok conn `((url . ,(concat "https://forge.example/authorize?for=" prefix)))))
+        ('("POST" "pat")
+         (if (equal (alist-get 'token json) "ghp_good")
+             (progn (setcdr cell `((connected . t) (kind . "pat") (login . "octo-work") (name . "")
+                                   (email . "") (broken . :json-false) (oauth . :json-false)))
+                    (fake--ok conn (cdr cell)))
+           (fake--reply conn "400 Bad Request" "application/json"
+                        "{\"detail\":\"GitHub (ghe.x.com) refused the token: Bad credentials\"}")))
+        ('("DELETE" "account")
+         (setcdr cell `((connected . :json-false) (oauth . ,(alist-get 'oauth (cdr cell)))))
+         (fake--ok conn (cdr cell)))
+        (_ (fake--reply conn "404 Not Found" "application/json" "{\"detail\":\"Not Found\"}")))
+      t)))
+
 (defun fake--route (conn head body)
   "Answer the request HEAD, its BODY parsed, on CONN."
   (let ((json (and (not (string-empty-p body)) (json-read-from-string body))))
     (cond
      ((fake--grants-route conn head))
+     ((fake--accounts-route conn head json))
      ((string-match-p "\\`GET /conversations " head)
       (when (= (cl-incf fake--list-reads) 2)
         (setf (alist-get 'state (aref (alist-get 'links (car fake--convs)) 0)) "merged"))

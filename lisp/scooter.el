@@ -36,6 +36,7 @@
 (declare-function scooter-set-model "scooter-conversation")
 (autoload 'scooter-kanban "scooter-kanban" nil t)
 (autoload 'scooter-api-keys "scooter-api-keys" nil t)
+(autoload 'scooter-connections "scooter-connections" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 (autoload 'scooter-admin "scooter-admin" nil t)
 (autoload 'scooter-about "scooter-version" nil t)
@@ -192,6 +193,7 @@ With nothing cached, asks the current server once, never signing in."
     ("B" "Browser sign-in" scooter-auth-browser-login)
     ("C" "Set cookie" scooter-auth-set-cookie)
     ("P" "Personal API keys" scooter-api-keys)
+    ("n" "Linked accounts" scooter-connections)
     ("F" "Forget credentials" scooter-auth-forget)
     ("v" "Versions" scooter-about)]
    ["Admin"
@@ -222,6 +224,7 @@ With nothing cached, asks the current server once, never signing in."
   "=" #'scooter-set-model
   "A" #'scooter-admin
   "P" #'scooter-api-keys
+  "n" #'scooter-connections
   "v" #'scooter-about
   "G" #'scooter-grants)
 
