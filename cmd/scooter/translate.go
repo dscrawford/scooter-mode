@@ -146,13 +146,14 @@ func (t *translator) apply(ev aguiEvent) ([]update, turnSignal) {
 		}
 		return []update{{"sessionUpdate": "usage_update", "used": ev.UsedTokens, "size": ev.Window}}, sigNone
 	case "TOOL_CALL_START":
+		name := shortToolName(ev.ToolCallName)
 		t.toolArgs[ev.ToolCallID] = &strings.Builder{}
-		t.toolNames[ev.ToolCallID] = ev.ToolCallName
+		t.toolNames[ev.ToolCallID] = name
 		return []update{{
 			"sessionUpdate": "tool_call",
 			"toolCallId":    ev.ToolCallID,
-			"title":         ev.ToolCallName,
-			"kind":          toolKind(ev.ToolCallName),
+			"title":         name,
+			"kind":          toolKind(name),
 			"status":        "pending",
 		}}, sigNone
 	case "TOOL_CALL_ARGS":
@@ -225,6 +226,20 @@ func chunk(kind, text string) []update {
 		return nil
 	}
 	return []update{textChunk(kind, text)}
+}
+
+// shortToolName drops an MCP tool's "mcp__<server>__" prefix, as the server's
+// own ACP endpoint does, so the server's name neither clutters the title nor
+// sways toolKind.
+func shortToolName(name string) string {
+	rest, ok := strings.CutPrefix(name, "mcp__")
+	if !ok {
+		return name
+	}
+	if _, tool, ok := strings.Cut(rest, "__"); ok && tool != "" {
+		return tool
+	}
+	return name
 }
 
 // toolKind guesses ACP.s tool kind from the tool name.
