@@ -33,6 +33,12 @@ type fakeScooter struct {
 	rows []map[string]any
 	// model is every conversation's own model.
 	model string
+	// catalog replaces GET /models; modelRoute serves PATCH .../model,
+	// recording each body in patches; byoc answers /remote-agent/status.
+	catalog    map[string]any
+	modelRoute bool
+	patches    []string
+	byoc       *bool
 	// prompts are the POST /agui prompts; aguiError fails them before the run.
 	prompts   []aguiPrompt
 	aguiError string
@@ -182,9 +188,39 @@ func (f *fakeScooter) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case r.URL.Path == "/models":
-		writeJSON(200, map[string]any{"default": "sonnet", "available": []string{"sonnet", "opus"}})
+		f.mu.Lock()
+		cat, _ := json.Marshal(f.catalog)
+		f.mu.Unlock()
+		if string(cat) == "null" {
+			cat, _ = json.Marshal(map[string]any{"default": "sonnet", "available": []string{"sonnet", "opus"}})
+		}
+		writeJSON(200, json.RawMessage(cat))
+	case r.URL.Path == "/remote-agent/status":
+		f.mu.Lock()
+		byoc := f.byoc
+		f.mu.Unlock()
+		if byoc == nil {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(200, map[string]any{"connected": *byoc})
+	case r.Method == "PATCH" && len(parts) == 3 && parts[2] == "model" && f.modelRoute:
+		var body struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Model == "byoc:none" {
+			writeJSON(400, map[string]any{"error": "unknown model: none"})
+			return
+		}
+		f.mu.Lock()
+		f.patches = append(f.patches, body.Model)
+		_, f.model, _ = strings.Cut(body.Model, ":")
+		f.mu.Unlock()
+		writeJSON(200, map[string]any{"model": body.Model, "deferred": false})
 	case len(parts) == 2 && parts[0] == "conversations":
-		writeJSON(200, map[string]any{"id": parts[1], "model": f.model})
+		f.mu.Lock()
+		model := f.model
+		f.mu.Unlock()
+		writeJSON(200, map[string]any{"id": parts[1], "model": model})
 	case len(parts) >= 3 && parts[2] == "history":
 		f.mu.Lock()
 		sum := strings.Repeat("0", 64)

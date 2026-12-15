@@ -29,6 +29,7 @@
 (require 'scooter-link)
 (require 'scooter-version)
 (require 'scooter-oneshot)
+(require 'scooter-models)
 (require 'transient)
 (require 'url-util)
 
@@ -40,6 +41,7 @@
 (autoload 'scooter-sandbox "scooter-conversation" nil t)
 (autoload 'scooter-web-services "scooter-conversation" nil t)
 (autoload 'scooter-links "scooter-conversation" nil t)
+(autoload 'scooter-set-model "scooter-conversation" nil t)
 (autoload 'scooter-kanban-goto-board "scooter-kanban")
 (autoload 'scooter-grants "scooter-grants" nil t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
@@ -195,6 +197,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
   "v" #'scooter-web-services
   "l" #'scooter-links
   "G" #'scooter-grants
+  "=" #'scooter-set-model
   "g" #'scooter-list-refresh
   "F" #'scooter-list-toggle-view
   "M" #'scooter-list-move
@@ -226,7 +229,9 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
     ("z" "Suspend" scooter-list-suspend)
     ("m" "Sandbox…" scooter-sandbox)
     ("v" "Web services" scooter-web-services)
-    ("G" "Grants and approvals" scooter-grants)]
+    ("G" "Grants and approvals" scooter-grants)
+
+    ("=" "Model" scooter-set-model)]
    ["Links"
     ("f" "Files" scooter-list-files)
     ("b" "Browse" scooter-list-browse)
@@ -378,10 +383,13 @@ The server has no flag for it, so this reads what a first send changes."
               (and hint (concat "\n" (nth 4 spec)))))))
 
 (defun scooter-list--col-model (conv)
-  "Model cell for CONV."
-  (if-let* ((model (alist-get 'model conv)))
-      (propertize model 'font-lock-face 'scooter-list-model)
-    (propertize "(default)" 'font-lock-face 'scooter-list-dim)))
+  "Model cell for CONV; with none picked, the default a run would use."
+  (cond ((alist-get 'model conv)
+         (propertize (alist-get 'model conv) 'font-lock-face 'scooter-list-model))
+        ((alist-get 'defaultModel conv)
+         (propertize (alist-get 'defaultModel conv) 'font-lock-face 'scooter-list-dim
+                     'help-echo "The server's default: none picked"))
+        (t (propertize "(default)" 'font-lock-face 'scooter-list-dim))))
 
 (defun scooter-list--link-label (link)
   "Short label for LINK: a PR or issue number, else its source."
@@ -743,12 +751,26 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
 (defun scooter-list-refresh ()
   "Refetch and redraw the list."
   (interactive)
-  (let ((data (mapcar (lambda (s) (cons s (scooter-list--fetch s))) scooter-list--servers)))
+  (let ((data (mapcar (lambda (s) (cons s (scooter-list--with-defaults s (scooter-list--fetch s))))
+                      scooter-list--servers)))
     (setq scooter-list--folders
           (mapcar (lambda (d) (cons (car d) (and (listp (cdr d)) (scooter-list--fetch-folders (car d)))))
                   data))
     (scooter-list--render data)
     (scooter-list--save-folds)))
+
+(defun scooter-list--fetch-default (server)
+  "SERVER's default model for conversations with none picked, or nil."
+  (or (scooter-server-get server :model)
+      (ignore-errors (alist-get 'default (scooter-request server "GET" "/models")))))
+
+(defun scooter-list--with-defaults (server convs)
+  "CONVS, each without a model carrying SERVER's default as `defaultModel'."
+  (if-let* (((listp convs))
+            ((seq-some (lambda (c) (not (alist-get 'model c))) convs))
+            (default (scooter-list--fetch-default server)))
+      (mapcar (lambda (c) (if (alist-get 'model c) c (cons (cons 'defaultModel default) c))) convs)
+    convs))
 
 (defun scooter-list--save-all-folds ()
   "Save the folds of every list buffer, as Emacs exits."
@@ -884,10 +906,7 @@ With ONESHOT, interactively a prefix argument, it is a one-shot."
 (defun scooter-list--new-in (server folder &optional oneshot)
   "Start an empty conversation on SERVER filed in FOLDER, and open it.
 With ONESHOT, it is a one-shot."
-  (let* ((model (scooter-server-get server :model))
-         (body (and model `((model . ,model))))
-         (id (alist-get 'id (if oneshot (scooter-oneshot-create server body)
-                              (scooter-request server "POST" "/conversations" body)))))
+  (let ((id (scooter-models-create server nil oneshot)))
     (scooter-list--file server id (alist-get 'id folder))
     (revert-buffer)
     (scooter-open server id)

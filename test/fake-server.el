@@ -17,6 +17,9 @@
 ;; POST /conversations/ID/messages ends a one-shot's run: it is deleted.
 ;; /conversations/events: one upsert.
 ;; /conversations/c1/{grants,tail,approvals}: see `fake--grants-route'.
+;; /models: m2 the default under goose, b1 BYO Claude's, m3 Copilot's; BYO
+;; Claude is offline.  PATCH /conversations/ID/model saves the pick, but
+;; the conversation "old" answers as a server without that route.
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
 ;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
 ;; stage Doing, kept in memory as the web UI's routes change them.
@@ -46,6 +49,14 @@
 (defvar fake--placements '(("c1" . "starred")))
 
 (defvar fake--next 0)
+
+(defvar fake--catalog
+  '((default . "m2") (defaultProvider . "goose")
+    (available . ["m1" "m2" "m3" "b1"])
+    (providers . ((m1 . ["goose"]) (m2 . ["goose" "byoc"]) (m3 . ["copilot"]) (b1 . ["byoc"])))
+    (hints . ((m3 . "fast")))))
+
+(defvar fake--model-picks nil "PATCH .../model bodies, newest first.")
 
 (defvar fake--list-reads 0 "How many times /conversations was read.")
 
@@ -202,8 +213,33 @@
       (when (= (cl-incf fake--list-reads) 2)
         (setf (alist-get 'state (aref (alist-get 'links (car fake--convs)) 0)) "merged"))
       (fake--ok conn (vconcat fake--convs)))
+     ((string-match-p "\\`GET /models[? ]" head)
+      (fake--ok conn fake--catalog))
+     ((string-match-p "\\`GET /remote-agent/status " head)
+      (fake--ok conn '((connected . :json-false))))
+     ((string-match "\\`PATCH /conversations/\\([^/ ]+\\)/model " head)
+      (let* ((id (match-string 1 head))
+             (value (alist-get 'model json))
+             (model (car (last (split-string value ":"))))
+             (conv (seq-find (lambda (c) (equal (alist-get 'id c) id)) fake--convs)))
+        (cond
+         ((equal id "old") (fake--reply conn "404 Not Found" "text/plain" "Not Found"))
+         ((not conv) (fake--reply conn "404 Not Found" "application/json" "{\"error\":\"not found\"}"))
+         ((not (seq-contains-p (alist-get 'available fake--catalog) model))
+          (fake--reply conn "400 Bad Request" "application/json" (fake--json `((error . ,(concat "unknown model: " model))))))
+         (t (setf (alist-get 'model conv) model)
+            (push value fake--model-picks)
+            (fake--ok conn `((model . ,model) (deferred . :json-false)))))))
+     ((string-match "\\`GET /model-picks " head)
+      (fake--ok conn (vconcat (reverse fake--model-picks))))
+     ((and (string-match "\\`GET /conversations/\\([^/ ?]+\\) " head)
+           (not (equal (match-string 1 head) "events")))
+      (if-let* ((conv (seq-find (lambda (c) (equal (alist-get 'id c) (match-string 1 head))) fake--convs)))
+          (fake--ok conn conv)
+        (fake--reply conn "404 Not Found" "application/json" "{\"error\":\"not found\"}")))
      ((string-match-p "\\`POST /conversations " head)
       (let ((conv `((id . ,(format "n%d" (cl-incf fake--next))) (title . "New chat") (lastActivityAt . 1)
+                    ,@(and (alist-get 'model json) `((model . ,(alist-get 'model json))))
                     ,@(and (eq (alist-get 'oneshot json) t) '((oneshot . t))))))
         (setq fake--convs (append fake--convs (list conv)))
         (fake--reply conn "201 Created" "application/json" (fake--json conv))))
