@@ -46,14 +46,48 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   but never sent shows as "New conversation (draft)". `F` switches to the
   flat table (`scooter-list-view`). When the sign-in can't see which
   folder holds what (an API key), the list shows the table.
+- Links read as the web UI's chips: `GitHub PR #12: Fix login`, `GitLab MR
+  !4`, `Jira issue ABC-1`, `Slack thread`, `Confluence page: Runbook`, each
+  after its source's icon (from
+  [nerd-icons](https://github.com/rainstormstudio/nerd-icons.el) when
+  installed, else a dot in its colour). The list's Links column keeps just
+  the icon and `#12`, `!4` or the key. A GitHub link off github.com names
+  its host, `GitHub (ghe.corp.com)`, the only sign of which GitHub profile
+  made it. A source scooter-mode doesn't know reads as `Source kind`;
+  `scooter-link-sources` adds a label and icon for it.
+- Scooter deletes a conversation that has been idle longer than its
+  folder's retention policy; a folder without one uses its parent's, and
+  an unfiled conversation the server's default. Starred ones are kept.
+  `L` on a folder sets its policy from the web's choices: the inherited
+  one ("Default (30 days)", "Same as Work (1 week)"), Never, 1 day, 1
+  week, 30 days, or Custom… (a number of hours, days or weeks, up to 10
+  years). A folder's heading shows its own policy (`⧗ 1 week`, `∞`; the
+  hourglass is a nerd-icons one when installed), and a row's details say
+  when it will be deleted. In the last tenth of its
+  lifetime, and at least its last day, the Active column counts down
+  (`⧗23h`, face `scooter-list-expiring`). Boards are managed by Scooter,
+  so their policy is set on the server, not here.
+- Models: `=` in the list or board, `C-c s =` anywhere, or agent-shell's
+  `C-c C-v` in a Scooter shell (`scooter-set-model`) picks the
+  conversation's model, as the web picker does. The pick is saved on the
+  conversation at once, with no message sent, so the web UI shows it
+  straight away. The first choice, `Default (claude-…, goose)`, names the
+  model a run really uses when none is picked; the rest are grouped by
+  provider (BYO Claude, GitHub Copilot, Claude Code, goose) with the
+  server's hints, and BYO Claude's models are unavailable, with the reason,
+  while your container is offline. The list's Model column shows a
+  conversation's pick, or the default it runs on, dimmed. `C-u C-c s c`
+  (`scooter-new`) asks for the server and a model from the same picker; a
+  server's `:model` in `scooter-servers` still sets the model for
+  conversations started without a pick, and the list's default column. A server older than the switch route
+  takes the pick with the shell's next message instead.
 - A linked PR or MR shows its state, as the web UI's git icons do: open
   green, draft grey, merged purple, closed red, with the state in its
-  tooltip. It shows in the Links column, a row's details, kanban cards and
-  `C-c s k`'s choices, and changes live when the forge reports a new state
-  (GitHub's webhooks record it; GitLab MRs have no state yet). With
-  [nerd-icons](https://github.com/rainstormstudio/nerd-icons.el) installed,
-  each label gets a git icon too; `I` in the list or board, or
-  `scooter-link-icons`, turns the icons off and leaves the colours.
+  tooltip and a git icon in place of the source's. It shows in the Links
+  column, a row's details, kanban cards and `C-c s k`'s choices, and
+  changes live when the forge reports a new state (GitHub's webhooks
+  record it; GitLab MRs have no state yet). `I` in the list or board, or
+  `scooter-link-icons`, turns all link icons off and leaves the colours.
 - Approvals render in the shell. The agent's questions become an
   agent-shell form (`scooter-agent-shell-forms`, on by default, turns on
   agent-shell's experimental forms in Scooter shells only; off, they
@@ -67,8 +101,18 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   Settings and tour cards, which work the web UI itself, point there. When
   Scooter says you can't approve a request (it waits on someone with a
   role, or you already approved it), the shell says why and offers only
-  Deny. Kinds with no card here show their raw data and the web UI link. A
+  Deny. Kinds with no card here list their fields and the web UI link. A
   request answered in the web UI is withdrawn from the shell.
+- Permission asks, which any provider raises when a rule says `ask`,
+  show each capability with its description and scope, how long
+  allowing lasts and the agent's reason. The buttons are the server's:
+  Allow once (when the blocked call can simply be retried), Allow for
+  the rule's time (a grant in this conversation only) and Deny. When
+  the agent asks ahead with `permissions_request`, the card's title starts
+  "Ask ahead" and says the agent is not blocked yet. When several are
+  open at once, `C-c C-y` in the shell (`C-c s a` elsewhere,
+  `scooter-agent-shell-answer-permissions`) gives them all one answer,
+  after listing them; requests that don't offer that answer stay open.
 - `C-c s b` (`scooter-sandbox`) shows the conversation's sandbox (status,
   size, visibility) and resizes, suspends or resumes, restarts, compacts,
   renames, stars or changes its visibility; `C-c s w` opens, copies, starts
@@ -225,12 +269,12 @@ Work  5 cards
     ● Write docs
       You · 2h ago
     ● Fix login HIGH dotfiles
-      PR #4 open, CI green · Agent · 5m ago · Blocked by 1
-  In progress (1)
+      PR #4 open, CI green · Agent · 5m ago · Blocked by 1 · Gates 1 · Approve: Sign-off
+  In progress (1) ◆2
     ! Kanban in Emacs URGENT
-      No status yet
+      No status yet · Gates 1
   Done (1)
-  Tags and skills (1, 1)
+  Tags, skills and gates (1, 1, 2)
 ```
 
 Each stage lists its cards in board order: status icon, title, High or
@@ -265,12 +309,12 @@ them doesn't open a tab for each.
   since its card leaves the board when its first run ends), `a` put an
   existing conversation there, `u` take it off the board, `#` tags (new
   names make tags), `P` priority, `e` description, `x`/`X` add or remove a
-  blocker. A move to another stage tells the agent, as the web UI does
+  blocker, `A` approve or reject a gate. A move to another stage tells the agent, as the web UI does
   (`scooter-kanban-announce-moves`).
 - The list's conversation keys work on cards too: `s` star, `t` retitle,
   `k` stop, `z` suspend, `C-c C-b` sandbox, `v` web services, `l` links,
   `G` grants, `b` browser, `w` copy URL.
-- Boards: `N` new, `R` rename, `D` delete; `E` edits the stages, tags and
+- Boards: `N` new, `R` rename, `D` delete; `E` edits the stages, tags, gates and
   skills of the board at point. `?` lists everything.
 
 After each server's boards come its **Skills**, your personal skills
@@ -315,6 +359,42 @@ no way to write hooks, so Emacs only lists and toggles them. Changes apply
 to conversations started afterwards.
 - `C-c s M` (`scooter-kanban-file`) puts the current shell's conversation
   on a board.
+
+#### Gates
+
+A board's **gates** are checks a card passes as its agent moves it out of
+a stage (`leave`) or into one (`enter`): a `prompt` gate the agent carries
+out and answers (run the tests, say), optionally following one of the
+board's skills, and an `approval` gate you grant. They are listed under
+*Tags, skills and gates* with their stage, kind, skill and whether you or an
+agent (`kanban_set_gate`) added them; `TAB` unfolds a gate's prompt. A
+stage with gates shows `◆N`, and a card shows `Gates N` for the gates its
+next move owes and `Approve: …` when its agent waits on your approval.
+Unfolding the card shows each gate's answer: passed or failed by the agent,
+waiting for you, approved or rejected by you, with the note.
+
+`E g` writes a new gate on the stage at point and `e` on a gate (or `E G`)
+edits it, as a file like a skill, its prompt as the body:
+
+```
+---
+name: Unit tests
+stage: In progress
+direction: leave
+kind: prompt
+skill: Repos
+---
+
+Run `just ci`; it passes when CI is green.
+```
+
+`E {`/`E }` reorder gates (they are met in order) and `E X` deletes one; a
+deleted stage takes its gates with it. `A` approves or rejects an approval
+gate on the card at point, with a comment for the agent. Your own moves are
+never gated, as on the web; but `>`, `<` or `m` past a prompt gate first
+asks whether the card's agent should make the move, carrying out the gates
+on the way (`a`), or you move it anyway (`m`). A server refusal, such as a
+gate without a prompt, shows the server's reason.
 
 The buffer follows `/conversations/events`, and redraws when a change
 arrives while it is in view (or as soon as it comes back into view).
@@ -361,6 +441,40 @@ When a server lacks a route, the message names the feature and what
 provides it: a contrib the server doesn't enable, such as `kanban` or
 `apikeys`, or the Scooter release that added it, such as v1.6.0 for the
 Admin Area.
+
+### MCP servers
+
+`C-c s m` (`scooter-mcp-servers`; with `C-u`, pick the server) is the web
+UI's Settings → MCP servers: MCP servers started in every sandbox of yours,
+from an npm or PyPI package or a nixpkgs attribute. The agent sees their
+tools as `mcp__sandbox-<name>__…`, and a change reaches running sandboxes
+within a couple of minutes.
+
+```
+MCP servers on home  https://scooter.example.org
+Servers (1)
+  fetch  PyPI  enabled
+    mcp-server-fetch
+Catalog (25)
+  fetch  PyPI  added
+    Fetch a URL and read it as markdown
+  filesystem  npm
+    File access scoped to /workspace
+    @modelcontextprotocol/server-filesystem /workspace
+Registry: notes (2)
+  io.github.acme/paid  PyPI  needs an API key
+```
+
+**Catalog** is the deployment's curated list; `s` searches the MCP
+registry, showing its first 20 runnable matches that aren't in the catalog.
+`a` adds the catalog or registry row at point, asking its name and
+arguments (shell-quoted; don't put API keys there, the agent can read
+them). `c` adds any package. A sandbox's servers can't be given API keys,
+so rows marked "needs an API key" can't be added. `!` enables or disables
+the server at point, `D` removes it, `RET` shows a row's details and `?`
+lists everything. A server without the mcpservers contrib says so; a
+server you sign in to with an API key refuses at once, since MCP servers
+need cookie or OIDC sign-in.
 
 ### Sandbox files over Tramp
 
@@ -432,9 +546,13 @@ conversations in the web sidebar's order (starred, then most recently active),
 with their status, star, visibility and linked sources under `_meta.scooter`;
 `session/resume` attaches without replaying history, and `session/close` stops
 following a conversation. Sessions offer a `model` config option from the
-server's `/models`; once you pick one, prompts go through `/agui` with
-`X-Agent-Model`, as the web UI sends them (the conversation's own model needs
-no pick and keeps `/messages`). Image prompts (png, jpeg, gif, webp, up to 5 MB) go
+server's `/models`: `Default (<model>, <provider>)` first, the model a run
+uses when none is picked, then the models grouped by provider, BYO Claude's
+marked unavailable while its container is offline. A pick is saved with
+`PATCH /conversations/<id>/model`, no prompt sent; a server without that route
+gets it as `X-Agent-Model` on the next prompt through `/agui`. After each turn
+the option is re-read, and a changed default arrives as a
+`config_option_update`. Image prompts (png, jpeg, gif, webp, up to 5 MB) go
 through `/agui` too, and images in history and live runs (yours, the agent's,
 and tool results') are fetched from the conversation's assets and inlined. A run
 started elsewhere (the web UI, a webhook, a schedule) arrives as a

@@ -210,13 +210,13 @@ func TestCardsForOtherKinds(t *testing.T) {
 	in.Metadata.Kind = "secrets.share"
 	in.Metadata.Data = json.RawMessage(`{"secret":"db","to":"ci"}`)
 	title, body := describe(in, "https://s.example/chat/c1")
-	if title != "Pick one" || !strings.Contains(body, "`secrets.share`") || !strings.Contains(body, "https://s.example/chat/c1") || !strings.Contains(body, `"to": "ci"`) {
+	if title != "Pick one" || !strings.Contains(body, "`secrets.share`") || !strings.Contains(body, "https://s.example/chat/c1") || !strings.Contains(body, "- to: ci") {
 		t.Errorf("unknown kind = %q, %q", title, body)
 	}
-	// A known kind with data it cannot read falls back to the raw card.
+	// A known kind with data it cannot read falls back to the generic card.
 	in.Metadata.Kind = kindAWS
 	in.Metadata.Data = json.RawMessage(`{"account": 3}`)
-	if title, body := describe(in, ""); title != "Pick one" || !strings.Contains(body, `"account": 3`) {
+	if title, body := describe(in, ""); title != "Pick one" || !strings.Contains(body, "- account: `3`") {
 		t.Errorf("malformed grant = %q, %q", title, body)
 	}
 }

@@ -25,7 +25,12 @@
                               ((id . "s2") (label . "In progress") (position . 1))
                               ((id . "s3") (label . "Done") (position . 2))))
                    (tags . (((id . "t1") (name . "dotfiles") (color . "blue") (position . 0))))
-                   (skills . (((id . "k1") (name . "Repos") (body . "Use the fork.") (position . 0)))))
+                   (skills . (((id . "k1") (name . "Repos") (body . "Use the fork.") (position . 0))))
+                   (gates . (((id . "g1") (stage . "s2") (direction . "enter") (kind . "approval")
+                              (name . "Sign-off") (prompt . "") (skill . "") (added_by . "user") (position . 1))
+                             ((id . "g2") (stage . "s2") (direction . "leave") (kind . "prompt")
+                              (name . "Unit tests") (prompt . "Run just ci.") (skill . "k1")
+                              (added_by . "agent:c3") (position . 2)))))
                   ;; Its folder is gone from the sidebar, so it isn't shown.
                   ((folder . "gone") (stages . (((id . "g1") (label . "X") (position . 0))))
                    (tags) (skills))))))
@@ -45,16 +50,26 @@
      `((cards . ((c1 . ((card . ((column . "s1") (position . 2) (note . "PR #4 open, CI green")
                                  (updated_by . "agent") (updated_at . ,(scooter-kanban-test--iso 5))))
                         (blockers . (((id . "c3") (title . "Kanban in Emacs") (stage . "In progress") (done . :false))))
-                        (tags . ("t1")) (priority . "high")))
+                        (tags . ("t1")) (priority . "high") (awaiting . ("g1"))))
                  (c2 . ((card . ((column . "s1") (position . 1) (note . "")
                                  (updated_by . "user") (updated_at . ,(scooter-kanban-test--iso 120))))
                         (blockers . (((id . "c5") (title . "Shipped") (stage . "Done") (done . t))))
                         (tags) (priority . "none")))
                  (c3 . ((card . nil) (blockers) (tags) (priority . "urgent")))))))
     (`("GET" ,(rx "/conversations/" (+ alnum) "/contrib-api/kanban/details"))
-     '((description . "Make the board work.\nIn Emacs.") (priority . "high")
+     `((description . "Make the board work.\nIn Emacs.") (priority . "high")
        (blocked_by . (((id . "c3") (title . "Kanban in Emacs") (stage . "In progress") (done . :false))))
-       (blocking)))
+       (blocking)
+       (gates . (((id . "g1") (name . "Sign-off") (kind . "approval") (prompt . "") (skill . "")
+                  (stage . "s2") (direction . "enter") (state . "pending") (detail . "Ready for review.")
+                  (updated_at . ,(scooter-kanban-test--iso 3)))
+                 ((id . "g2") (name . "Unit tests") (kind . "prompt") (prompt . "Run just ci.") (skill . "k1")
+                  (stage . "s2") (direction . "leave") (state . "failed") (detail . "2 tests fail.")
+                  (updated_at . ,(scooter-kanban-test--iso 10)))))))
+    (`("POST" ,(rx "/contrib-api/kanban/card/request"))
+     '((requested . "s3")))
+    (`("PUT" ,(rx "/contrib-api/kanban/gates/" (+ alnum)))
+     nil)
     (`("GET" "/conversations/c3/history")
      '((events . (((type . "RUN_FINISHED")
                    (outcome (type . "interrupt")
@@ -118,9 +133,9 @@
       ;; Board order is by position; the board root's card, with no row yet,
       ;; sits at 0 in the first stage.
       (should (string-match-p
-               "  Design (3) ●\n    .*Root filed\n.*No status yet\n    .*Write docs\n.*You · 2h ago\n    ● Fix login HIGH dotfiles\n.*PR #4 open, CI green · Agent · 5m ago · Blocked by 1\n"
+               "  Design (3) ●\n    .*Root filed\n.*No status yet · Gates 1\n    .*Write docs\n.*You · 2h ago · Gates 1\n    ● Fix login HIGH dotfiles\n.*PR #4 open, CI green · Agent · 5m ago · Blocked by 1 · Gates 1 · Approve: Sign-off\n"
                text))
-      (should (string-match-p "  In progress (1) !\n    ! Kanban in Emacs URGENT\n" text))
+      (should (string-match-p "  In progress (1) ◆2 !\n    ! Kanban in Emacs URGENT\n" text))
       (should (string-match-p "  Done (1)\n" text))
       (scooter-kanban-test--goto "In progress (1)")
       (search-forward "!")
@@ -212,7 +227,9 @@
   (let ((scooter-kanban-announce-moves nil))
     (scooter-kanban-test-with-board
       (scooter-kanban-test--goto "Fix login")
-      (scooter-kanban-move "s3")
+      ;; Past In progress's prompt gate: move anyway.
+      (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?m "move anyway"))))
+        (scooter-kanban-move "s3"))
       (should-not (seq-find (lambda (c) (string-suffix-p "/messages" (cadr c))) scooter-kanban-test--calls)))))
 
 (ert-deftest scooter-kanban-test-reorder-goes-between-neighbours ()
@@ -282,7 +299,11 @@
                      ((stages . [((id . "s1") (name . "Design")) ((name . "Review"))
                                  ((id . "s2") (name . "In progress")) ((id . "s3") (name . "Done"))])
                       (tags . [((id . "t1") (name . "dotfiles") (color . "blue"))])
-                      (skills . [((id . "k1") (name . "Repos") (body . "Use the fork."))])))))))
+                      (skills . [((id . "k1") (name . "Repos") (body . "Use the fork."))])
+                      (gates . [((id . "g1") (stage . "s2") (direction . "enter") (kind . "approval")
+                                 (name . "Sign-off") (prompt . "") (skill . ""))
+                                ((id . "g2") (stage . "s2") (direction . "leave") (kind . "prompt")
+                                 (name . "Unit tests") (prompt . "Run just ci.") (skill . "k1"))])))))))
 
 (ert-deftest scooter-kanban-test-stage-reorder-and-tag-color ()
   (scooter-kanban-test-with-board
@@ -509,7 +530,7 @@
   (scooter-kanban-test-with-board
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       ;; After the boards: each server's own skills, then its hooks.
-      (should (string-match-p "E edits stages, tags and skills\n\nSkills  2\n  ● acme-conventions\n    Use in acme/app.\n" text))
+      (should (string-match-p "E edits stages, tags, skills and gates\n\nSkills  2\n  ● acme-conventions\n    Use in acme/app.\n" text))
       (should (string-match-p "  ○ github-workflow  disabled  replaces a built-in\n    Old notes.\n" text))
       (should (string-match-p "Hooks  2\n  ● finish-or-ask  Stop  required\n    Back to work instead of ending.\n  ● lint  PostToolUse\n" text)))
     ;; Hooks start folded; skills don't.
@@ -707,5 +728,187 @@
               (scooter-kanban--shown (selected-window))
               (should (equal quiet '(t)))))
         (cancel-function-timers #'scooter-kanban--follow)))))
+
+
+;;;; Gates
+
+(ert-deftest scooter-kanban-test-renders-gates ()
+  (scooter-kanban-test-with-board
+    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+      (should (string-match-p "  Tags, skills and gates (1, 1, 2)\n" text))
+      (should (string-match-p "    gate   Sign-off  entering In progress  approval  added by you\n" text))
+      (should (string-match-p
+               "    gate   Unit tests  leaving In progress  prompt  follows board-repos  added by an agent\n           Run just ci.\n"
+               text)))
+    ;; The stage's mark names its gates.
+    (scooter-kanban-test--goto "In progress (1)")
+    (search-forward "◆2")
+    (should (equal (get-text-property (match-beginning 0) 'help-echo)
+                   "entering: Sign-off\nleaving: Unit tests"))
+    ;; A gate's prompt folds beneath it.
+    (scooter-kanban-test--goto "gate   Unit tests")
+    (should (oref (magit-current-section) hidden))
+    (should (equal (oref (magit-current-section) value) "g2"))))
+
+(ert-deftest scooter-kanban-test-card-details-show-gate-answers ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Fix login")
+    (magit-section-show (magit-current-section))
+    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+      (should (string-match-p
+               (concat "     gates to move on\n"
+                       "       Sign-off  Waiting for you · 3m ago  entering In progress; your approval\n"
+                       "         Ready for review.\n"
+                       "       Unit tests  Failed by agent · 10m ago  leaving In progress; follows board-repos\n"
+                       "         2 tests fail.\n")
+               text)))))
+
+(ert-deftest scooter-kanban-test-gated-move-asks-the-agent ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Kanban in Emacs")
+    (let (asked)
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (prompt &rest _) (setq asked prompt) '(?a "ask the agent"))))
+        (scooter-kanban-move-right))
+      (should (string-match-p "must pass \"Unit tests\" to reach Done" asked)))
+    ;; The agent makes the move: nothing filed, recorded or announced here.
+    (should (equal (scooter-kanban-test--writes)
+                   '(("POST" "/conversations/c3/contrib-api/kanban/card/request" ((column . "s3"))))))))
+
+(ert-deftest scooter-kanban-test-gated-move-anyway-or-cancel ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Kanban in Emacs")
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?q "cancel"))))
+      (should-error (scooter-kanban-move-right) :type 'user-error))
+    (should-not (scooter-kanban-test--writes))
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?m "move anyway"))))
+      (scooter-kanban-move-right))
+    (should (equal (car (scooter-kanban-test--writes)) '("PUT" "/conversations/c3/folder" ((folderId . "s3")))))))
+
+(ert-deftest scooter-kanban-test-ungated-move-doesnt-ask ()
+  ;; Design to In progress passes only Sign-off, an approval: no prompt to run.
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Write docs")
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) (ert-fail "asked"))))
+      (scooter-kanban-move-right))
+    (should (equal (car (scooter-kanban-test--writes)) '("PUT" "/conversations/c2/folder" ((folderId . "s2")))))))
+
+(ert-deftest scooter-kanban-test-refused-request-says-why ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Kanban in Emacs")
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?a "ask the agent")))
+              ((symbol-function 'scooter-request)
+               (lambda (_server method path &optional _body)
+                 (signal 'scooter-http-error
+                         (list (format "%s %s: 503 {\"detail\":\"kanban can't message this conversation's agent\"}"
+                                       method path))))))
+      (should (equal (cadr (should-error (scooter-kanban-move-right) :type 'user-error))
+                     "Could not ask the agent: kanban can't message this conversation's agent")))))
+
+(ert-deftest scooter-kanban-test-error-detail ()
+  (should (equal (scooter-kanban-error-detail
+                  '(scooter-http-error "PUT /x: 400 {\"detail\":\"the gate `A \\\"b\\\"` needs a prompt\"}"))
+                 "the gate `A \"b\"` needs a prompt"))
+  (should (equal (scooter-kanban-error-detail '(scooter-http-error "GET /x: 502 Bad gateway"))
+                 "GET /x: 502 Bad gateway")))
+
+(ert-deftest scooter-kanban-test-approve-and-reject-gates ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Fix login")
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?y "approve")))
+              ((symbol-function 'read-string) (lambda (&rest _) "LGTM")))
+      (call-interactively #'scooter-kanban-decide-gate))
+    (should (equal (scooter-kanban-test--writes)
+                   '(("PUT" "/conversations/c1/contrib-api/kanban/gates/g1"
+                      ((decision . "approve") (comment . "LGTM"))))))
+    (setq scooter-kanban-test--calls nil)
+    (scooter-kanban-test--goto "Fix login")
+    ;; A rejection says why, for the agent.
+    (cl-letf (((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?n "reject")))
+              ((symbol-function 'read-string) (lambda (&rest _) " ")))
+      (should-error (call-interactively #'scooter-kanban-decide-gate) :type 'user-error))
+    (should-not (scooter-kanban-test--writes))
+    ;; In progress's card owes no approval to move on.
+    (scooter-kanban-test--goto "Kanban in Emacs")
+    (should-error (call-interactively #'scooter-kanban-decide-gate) :type 'user-error)))
+
+(defun scooter-kanban-test--saved-gates ()
+  "The gates the last board save sent."
+  (alist-get 'gates (nth 2 (car (last (scooter-kanban-test--writes))))))
+
+(ert-deftest scooter-kanban-test-add-gate-as-a-file ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Design (3)")
+    (scooter-kanban-add-gate)
+    (with-current-buffer (scooter-kanban-test--edit-buffer "*scooter-gate: new (Work)*")
+      (should (equal (buffer-string)
+                     "---\nname: \nstage: Design\ndirection: leave\nkind: prompt\nskill: \n---\n\n"))
+      (erase-buffer)
+      (insert "---\nname: Design doc\nstage: design\ndirection: leave\nkind: prompt\nskill: \n---\nLink the doc.")
+      (scooter-kanban-text-save))
+    (should (equal (aref (scooter-kanban-test--saved-gates) 2)
+                   '((stage . "s1") (direction . "leave") (kind . "prompt")
+                     (name . "Design doc") (prompt . "Link the doc.") (skill . ""))))))
+
+(ert-deftest scooter-kanban-test-gate-file-checks-its-fields ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Design (3)")
+    (scooter-kanban-add-gate)
+    (with-current-buffer (scooter-kanban-test--edit-buffer "*scooter-gate: new (Work)*")
+      (dolist (bad '("---\nname: X\nstage: Nowhere\ndirection: leave\nkind: prompt\nskill: \n---\nDo it."
+                     "---\nname: X\nstage: Design\ndirection: sideways\nkind: prompt\nskill: \n---\nDo it."
+                     "---\nname: X\nstage: Design\ndirection: leave\nkind: prompt\nskill: \n---\n"
+                     "---\nname: X\nstage: Design\ndirection: leave\nkind: prompt\nskill: Nope\n---\nDo it."))
+        (erase-buffer)
+        (insert bad)
+        (should-error (scooter-kanban-text-save) :type 'user-error))
+      (set-buffer-modified-p nil)
+      (kill-buffer))
+    (should-not (scooter-kanban-test--writes))))
+
+(ert-deftest scooter-kanban-test-edit-gate-at-point ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "gate   Unit tests")
+    (scooter-kanban-edit-at-point)
+    (with-current-buffer (scooter-kanban-test--edit-buffer "*scooter-gate: Unit tests (Work)*")
+      (should (equal (buffer-string)
+                     "---\nname: Unit tests\nstage: In progress\ndirection: leave\nkind: prompt\nskill: Repos\n---\n\nRun just ci."))
+      (erase-buffer)
+      ;; An approval drops the prompt and skill.
+      (insert "---\nname: QA\nstage: Done\ndirection: enter\nkind: approval\nskill: Repos\n---\nRun just ci.")
+      (scooter-kanban-text-save))
+    (should (equal (aref (scooter-kanban-test--saved-gates) 1)
+                   '((id . "g2") (stage . "s3") (direction . "enter") (kind . "approval")
+                     (name . "QA") (prompt . "") (skill . ""))))))
+
+(ert-deftest scooter-kanban-test-reorder-and-delete-gates ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "gate   Unit tests")
+    (scooter-kanban-gate-up)
+    (should (equal (mapcar (lambda (g) (alist-get 'id g)) (scooter-kanban-test--saved-gates)) '("g2" "g1")))
+    (setq scooter-kanban-test--calls nil)
+    (scooter-kanban-test--goto "gate   Sign-off")
+    (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+      (scooter-kanban-delete-gate))
+    (should (equal (mapcar (lambda (g) (alist-get 'id g)) (scooter-kanban-test--saved-gates)) '("g2")))))
+
+(ert-deftest scooter-kanban-test-gates-go-with-their-stage ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "In progress (1)")
+    (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+      (scooter-kanban-delete-stage))
+    (should (equal (scooter-kanban-test--saved-gates) []))))
+
+(ert-deftest scooter-kanban-test-refused-save-says-why ()
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "gate   Sign-off")
+    (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+              ((symbol-function 'scooter-request)
+               (lambda (_server method path &optional _body)
+                 (signal 'scooter-http-error
+                         (list (format "%s %s: 400 {\"detail\":\"the gate `Sign-off` follows a skill this board doesn't have\"}"
+                                       method path))))))
+      (should (equal (cadr (should-error (scooter-kanban-delete-gate) :type 'user-error))
+                     "Could not save the board: the gate `Sign-off` follows a skill this board doesn't have")))))
 
 ;;; scooter-kanban-test.el ends here
