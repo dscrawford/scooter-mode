@@ -25,6 +25,7 @@
 (require 'scooter-http)
 (require 'scooter-auth)
 (require 'scooter-list)
+(require 'scooter-models)
 (require 'scooter-agent-shell)
 (require 'scooter-oneshot)
 (autoload 'scooter-find-file "scooter-tramp" nil t)
@@ -32,11 +33,13 @@
 (declare-function scooter-web-services "scooter-conversation")
 (declare-function scooter-links "scooter-conversation")
 (autoload 'scooter-grants "scooter-grants" nil t)
+(declare-function scooter-set-model "scooter-conversation")
 (autoload 'scooter-kanban "scooter-kanban" nil t)
 (autoload 'scooter-api-keys "scooter-api-keys" nil t)
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 (autoload 'scooter-admin "scooter-admin" nil t)
 (autoload 'scooter-about "scooter-version" nil t)
+(autoload 'scooter-mcp-servers "scooter-mcp" nil t)
 
 (declare-function agent-shell-start "agent-shell")
 
@@ -76,11 +79,7 @@ Interactively, \\[universal-argument] asks for the server and model;
                                                "One-shot message: " "Message: "))
                        (and current-prefix-arg (scooter-read-model server))
                        (scooter-oneshot-prefix-p current-prefix-arg))))
-  (let* ((model (or model (scooter-server-get server :model)))
-         (body (and model `((model . ,model))))
-         (conv (if oneshot (scooter-oneshot-create server body)
-                 (scooter-request server "POST" "/conversations" body)))
-         (id (alist-get 'id conv)))
+  (let ((id (scooter-models-create server model oneshot)))
     (scooter-request server "POST" (format "/conversations/%s/messages" id) `((text . ,text)))
     (scooter-open server id)
     id))
@@ -96,10 +95,8 @@ With \\[universal-argument], ask for the server and model."
   (scooter-new server text model t))
 
 (defun scooter-read-model (server)
-  "Read a model from SERVER's /models."
-  (let ((models (scooter-request server "GET" "/models")))
-    (completing-read "Model: " (alist-get 'available models) nil t nil nil
-                     (alist-get 'default models))))
+  "Read a model from SERVER's catalog; nil means the server's default."
+  (scooter-models-read (scooter-models-catalog server)))
 
 (defun scooter--region-quote ()
   "Return the active region quoted with its file and lines."
@@ -170,6 +167,7 @@ With nothing cached, asks the current server once, never signing in."
   [["Conversations"
     ("l" "List" scooter-list)
     ("K" "Kanban boards" scooter-kanban)
+    ("m" "MCP servers" scooter-mcp-servers)
     ("o" "Open" scooter-open)
     ("c" "New" scooter-new)
     ("1" "New one-shot" scooter-new-oneshot)
@@ -179,6 +177,7 @@ With nothing cached, asks the current server once, never signing in."
     ("w" "Web services" scooter-web-services)
     ("k" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
+    ("=" "Model" scooter-set-model)
     ("M" "Put on a board" scooter-kanban-file)]
    ["From here"
     ("r" "New from region" scooter-new-from-region)
@@ -204,6 +203,7 @@ With nothing cached, asks the current server once, never signing in."
   "l" #'scooter-list
   "K" #'scooter-kanban
   "M" #'scooter-kanban-file
+  "m" #'scooter-mcp-servers
   "o" #'scooter-open
   "c" #'scooter-new
   "1" #'scooter-new-oneshot
@@ -215,6 +215,7 @@ With nothing cached, asks the current server once, never signing in."
   "b" #'scooter-sandbox
   "w" #'scooter-web-services
   "k" #'scooter-links
+  "=" #'scooter-set-model
   "A" #'scooter-admin
   "P" #'scooter-api-keys
   "v" #'scooter-about

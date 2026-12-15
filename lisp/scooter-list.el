@@ -29,6 +29,8 @@
 (require 'scooter-link)
 (require 'scooter-version)
 (require 'scooter-oneshot)
+(require 'scooter-retention)
+(require 'scooter-models)
 (require 'transient)
 (require 'url-util)
 
@@ -40,6 +42,7 @@
 (autoload 'scooter-sandbox "scooter-conversation" nil t)
 (autoload 'scooter-web-services "scooter-conversation" nil t)
 (autoload 'scooter-links "scooter-conversation" nil t)
+(autoload 'scooter-set-model "scooter-conversation" nil t)
 (autoload 'scooter-kanban-goto-board "scooter-kanban")
 (autoload 'scooter-grants "scooter-grants" nil t)
 (declare-function evil-set-initial-state "evil-core" (mode state))
@@ -90,6 +93,10 @@
 
 (defface scooter-list-folder '((t :inherit magit-section-heading))
   "Face for folder names."
+  :group 'scooter)
+
+(defface scooter-list-expiring '((t :inherit warning))
+  "Face for a conversation its retention policy deletes soon."
   :group 'scooter)
 
 (defcustom scooter-list-view 'folders
@@ -195,12 +202,14 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
   "v" #'scooter-web-services
   "l" #'scooter-links
   "G" #'scooter-grants
+  "=" #'scooter-set-model
   "g" #'scooter-list-refresh
   "F" #'scooter-list-toggle-view
   "M" #'scooter-list-move
   "+" #'scooter-list-new-folder
   "R" #'scooter-list-rename-folder
   "D" #'scooter-list-delete-folder
+  "L" #'scooter-list-retention
   "I" #'scooter-toggle-link-icons
   "O" #'scooter-list-toggle-oneshots
   "?" #'scooter-list-dispatch)
@@ -226,7 +235,9 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
     ("z" "Suspend" scooter-list-suspend)
     ("m" "Sandbox…" scooter-sandbox)
     ("v" "Web services" scooter-web-services)
-    ("G" "Grants and approvals" scooter-grants)]
+    ("G" "Grants and approvals" scooter-grants)
+
+    ("=" "Model" scooter-set-model)]
    ["Links"
     ("f" "Files" scooter-list-files)
     ("b" "Browse" scooter-list-browse)
@@ -237,6 +248,7 @@ web sidebar.  `table': Starred, then Recent.  `F' switches."
     ("+" "New folder" scooter-list-new-folder)
     ("R" "Rename folder" scooter-list-rename-folder)
     ("D" "Delete folder" scooter-list-delete-folder)
+    ("L" "Retention policy" scooter-list-retention)
     ("F" "Folders / table" scooter-list-toggle-view)]
    ["List"
     ("c" "New (in the folder at point; C-u: one-shot)" scooter-list-new)
@@ -381,10 +393,13 @@ The server has no flag for it, so this reads what a first send changes."
               (and hint (concat "\n" (nth 4 spec)))))))
 
 (defun scooter-list--col-model (conv)
-  "Model cell for CONV."
-  (if-let* ((model (alist-get 'model conv)))
-      (propertize model 'font-lock-face 'scooter-list-model)
-    (propertize "(default)" 'font-lock-face 'scooter-list-dim)))
+  "Model cell for CONV; with none picked, the default a run would use."
+  (cond ((alist-get 'model conv)
+         (propertize (alist-get 'model conv) 'font-lock-face 'scooter-list-model))
+        ((alist-get 'defaultModel conv)
+         (propertize (alist-get 'defaultModel conv) 'font-lock-face 'scooter-list-dim
+                     'help-echo "The server's default: none picked"))
+        (t (propertize "(default)" 'font-lock-face 'scooter-list-dim))))
 
 (defun scooter-list--links (conv)
   "Return CONV's linked resources, from links or else bare sources."
@@ -402,9 +417,51 @@ The server has no flag for it, so this reads what a first send changes."
   (propertize (car (split-string (or (alist-get 'owner conv) "") "@"))
               'font-lock-face 'scooter-list-dim))
 
+(defvar scooter-list--row-retention nil
+  "The retention of the conversation whose row is being drawn.")
+
 (defun scooter-list--col-active (conv)
-  "Last-activity cell for CONV."
-  (propertize (scooter-list--age (alist-get 'lastActivityAt conv)) 'font-lock-face 'scooter-list-dim))
+  "Last-activity cell for CONV, or its time left once deletion is near."
+  (if-let* ((left (scooter-retention-left scooter-list--row-retention)))
+      (propertize (concat (scooter-retention-icon nil 'scooter-list-expiring)
+                          (propertize left 'font-lock-face 'scooter-list-expiring))
+                  'help-echo (format "Deleted in %s for being idle; use, star or move it to keep it" left))
+    (propertize (scooter-list--age (alist-get 'lastActivityAt conv)) 'font-lock-face 'scooter-list-dim)))
+
+(defun scooter-list--placement (server conv)
+  "Return (FOLDERS . FOLDER-ID) for CONV on SERVER, or nil when unknown.
+FOLDER-ID is where CONV is filed, or nil."
+  (when-let* ((info (alist-get server scooter-list--folders))
+              ((plist-get info :placed)))
+    (cons (plist-get info :folders)
+          (alist-get (intern (alist-get 'id conv)) (plist-get info :placements)))))
+
+(defun scooter-list--retention (server conv)
+  "Return CONV's retention on SERVER, as `scooter-retention-of' does.
+Nil too when this buffer can't tell where CONV is filed."
+  (when-let* ((at (scooter-list--placement server conv)))
+    (scooter-retention-of conv (cdr at) (car at) (scooter-retention-default server))))
+
+(defun scooter-list--cleanup (server conv)
+  "Describe when CONV on SERVER is deleted for being idle, or nil if unknown."
+  (when-let* ((at (scooter-list--placement server conv)))
+    (let* ((default (scooter-retention-default server))
+           (set (and (cdr at) (scooter-retention-effective (car at) (cdr at))))
+           (whose (lambda (folder) (if folder (format "%s's policy" (alist-get 'name folder))
+                                     "the default")))
+           (r (scooter-retention-of conv (cdr at) (car at) default)))
+      (cond
+       (r (let ((due (plist-get r :at))
+                (left (scooter-retention-left r))
+                (why (format "after %s idle, %s" (scooter-retention-label (plist-get r :hours))
+                             (funcall whose (plist-get r :from)))))
+            (if (not due) why
+              (concat (propertize (concat (scooter-list--date due) (and left (format " (in %s)" left)))
+                                  'font-lock-face (if left 'scooter-list-expiring 'default))
+                      ", " why))))
+       ((or (eq (alist-get 'starred conv) t) (equal (cdr at) "starred")) "never, starred")
+       (set (format "never, %s" (funcall whose (cdr set))))
+       ((eql default 0) "never, the default")))))
 
 (defun scooter-list--date (ms)
   "Format epoch MS as a local date and time."
@@ -438,6 +495,7 @@ Insert nothing when the last field is empty."
                                                (propertize "one-shot" 'help-echo scooter-oneshot-help))))
                           " · "))
     (scooter-list--insert-detail "owner" (alist-get 'owner conv))
+    (scooter-list--insert-detail "cleanup" (scooter-list--cleanup server conv))
     (dolist (link (scooter-list--links conv))
       (let ((number (scooter-link-number link))
             (title (alist-get 'title link)))
@@ -458,7 +516,8 @@ Insert nothing when the last field is empty."
 (defun scooter-list--insert-conversation (server conv)
   "Insert one row for CONV on SERVER, its details folded beneath."
   (magit-insert-section (scooter-conversation-section (cons server conv) t)
-    (magit-insert-heading (scooter-list--row conv))
+    (magit-insert-heading (let ((scooter-list--row-retention (scooter-list--retention server conv)))
+                            (scooter-list--row conv)))
     (magit-insert-section-body
       (scooter-list--insert-details server conv))))
 
@@ -571,6 +630,18 @@ filed in a board's stage shows under the board."
                     'font-lock-face 'magit-section-heading))
       (dolist (c members) (scooter-list--insert-conversation server c)))))
 
+(defun scooter-list--policy (folder)
+  "Return FOLDER's own retention policy for its heading, or \"\"."
+  (if-let* ((hours (scooter-retention-own folder)))
+      (propertize (concat "  " (scooter-retention-icon (zerop hours) 'scooter-list-dim)
+                          (and (> hours 0)
+                               (propertize (concat " " (scooter-retention-label hours))
+                                           'font-lock-face 'scooter-list-dim)))
+                  'help-echo (if (zerop hours) "Conversations here are kept forever"
+                               (format "Conversations here are deleted after %s idle"
+                                       (scooter-retention-label hours))))
+    ""))
+
 (defun scooter-list--insert-folder (server info folder homes indent)
   "Insert SERVER's FOLDER from INFO, with its rows and subfolders.
 HOMES maps folder ids to their conversations; INDENT prefixes the heading."
@@ -583,12 +654,14 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
             indent (propertize "▦ " 'font-lock-face 'scooter-list-dim)
             (propertize (alist-get 'name folder) 'font-lock-face 'scooter-list-folder)
             (scooter-list--count (length rows))
+            (scooter-list--policy folder)
             (propertize "  board, RET opens it" 'font-lock-face 'scooter-list-dim)))
       (magit-insert-section (scooter-folder-section (cons server folder)
                                                     (scooter-list--hidden-p server id))
         (magit-insert-heading
           indent (propertize (alist-get 'name folder) 'font-lock-face 'scooter-list-folder)
-          (scooter-list--count (length rows)))
+          (scooter-list--count (length rows))
+          (scooter-list--policy folder))
         (dolist (c (scooter-list--drafts-last rows)) (scooter-list--insert-conversation server c))
         (dolist (child (scooter-list--children (plist-get info :folders) id))
           (scooter-list--insert-folder server info child homes (concat indent "  ")))))))
@@ -733,12 +806,26 @@ HOMES maps folder ids to their conversations; INDENT prefixes the heading."
 (defun scooter-list-refresh ()
   "Refetch and redraw the list."
   (interactive)
-  (let ((data (mapcar (lambda (s) (cons s (scooter-list--fetch s))) scooter-list--servers)))
+  (let ((data (mapcar (lambda (s) (cons s (scooter-list--with-defaults s (scooter-list--fetch s))))
+                      scooter-list--servers)))
     (setq scooter-list--folders
           (mapcar (lambda (d) (cons (car d) (and (listp (cdr d)) (scooter-list--fetch-folders (car d)))))
                   data))
     (scooter-list--render data)
     (scooter-list--save-folds)))
+
+(defun scooter-list--fetch-default (server)
+  "SERVER's default model for conversations with none picked, or nil."
+  (or (scooter-server-get server :model)
+      (ignore-errors (alist-get 'default (scooter-request server "GET" "/models")))))
+
+(defun scooter-list--with-defaults (server convs)
+  "CONVS, each without a model carrying SERVER's default as `defaultModel'."
+  (if-let* (((listp convs))
+            ((seq-some (lambda (c) (not (alist-get 'model c))) convs))
+            (default (scooter-list--fetch-default server)))
+      (mapcar (lambda (c) (if (alist-get 'model c) c (cons (cons 'defaultModel default) c))) convs)
+    convs))
 
 (defun scooter-list--save-all-folds ()
   "Save the folds of every list buffer, as Emacs exits."
@@ -874,10 +961,7 @@ With ONESHOT, interactively a prefix argument, it is a one-shot."
 (defun scooter-list--new-in (server folder &optional oneshot)
   "Start an empty conversation on SERVER filed in FOLDER, and open it.
 With ONESHOT, it is a one-shot."
-  (let* ((model (scooter-server-get server :model))
-         (body (and model `((model . ,model))))
-         (id (alist-get 'id (if oneshot (scooter-oneshot-create server body)
-                              (scooter-request server "POST" "/conversations" body)))))
+  (let ((id (scooter-models-create server nil oneshot)))
     (scooter-list--file server id (alist-get 'id folder))
     (revert-buffer)
     (scooter-open server id)
@@ -977,6 +1061,40 @@ conversations go back to Recent."
   (setq scooter-list-show-oneshots (not scooter-list-show-oneshots))
   (scooter-list--render scooter-list--data)
   (message "One-shots %s" (if scooter-list-show-oneshots "shown" "hidden")))
+
+(defun scooter-list--inherited (server folders folder)
+  "Label the policy FOLDER on SERVER falls back to, among FOLDERS."
+  (let ((above (and (alist-get 'parentId folder)
+                    (scooter-retention-effective folders (alist-get 'parentId folder))))
+        (default (scooter-retention-default server)))
+    (cond (above (format "Same as %s (%s)" (alist-get 'name (cdr above))
+                         (scooter-retention-label (car above))))
+          (default (format "Default (%s)" (scooter-retention-label default)))
+          (t "Default"))))
+
+(defun scooter-list-retention (at hours)
+  "Delete conversations in AT, a (SERVER . FOLDER), after HOURS idle.
+HOURS 0 keeps them forever; nil returns to the policy above it.  Offers
+the web's choices: the inherited one, presets, and Custom…."
+  (interactive
+   (let ((board (scooter-list--section-up 'scooter-board-section)))
+     (when board
+       (scooter-list--open-folder (car (oref board value)) (cdr (oref board value))))
+     (let* ((at (scooter-list--folder-or-read "Retention policy of folder: "))
+            (folders (plist-get (scooter-list--info (car at)) :folders)))
+       (scooter-list--open-folder (car at) (cdr at))
+       (list at (scooter-retention-read (scooter-retention-own (cdr at))
+                                        (scooter-list--inherited (car at) folders (cdr at)))))))
+  (pcase-let ((`(,server . ,folder) at))
+    (scooter-list--changeable server)
+    (scooter-list--open-folder server folder)
+    (scooter-request server "PATCH" (format "/folders/%s" (url-hexify-string (alist-get 'id folder)))
+                     `((conversationLifetimeHours . ,hours)))
+    (revert-buffer)
+    (message "%s: %s" (alist-get 'name folder)
+             (cond ((null hours) "back to the policy above it")
+                   ((zerop hours) "conversations kept forever")
+                   (t (format "conversations deleted after %s idle" (scooter-retention-label hours)))))))
 
 (defun scooter-list-toggle-view ()
   "Switch this list between the folder view and the flat table."

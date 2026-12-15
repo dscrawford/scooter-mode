@@ -34,24 +34,26 @@ type session struct {
 	c   *client
 	out *rpc
 
-	mu          sync.Mutex
-	tr          *translator
-	held        string // checksum through the last applied event
-	applied     int    // events applied, an index into /history
-	synced      bool   // a live frame has chained onto held since (re)connecting
-	queueEmpty  bool
-	turn        *turn
-	pending     map[string]interrupt // unanswered permission requests, by tool call
-	asked       map[string]bool      // permission requests already sent to the client
-	askIDs      map[string]int64     // the client request still open for each, by interrupt
-	prefix      string               // prepended to the first prompt
-	model       string               // the picked model, sent with each prompt
-	convModel   string               // the model the conversation was created with
-	live        bool                 // attached: runs from elsewhere arrive as session/push
-	running     bool                 // an agent run is in flight, whoever started it
-	pushing     bool                 // a session/push is open for a run from elsewhere
-	pushDone    func(context.Context, any) error
-	replayTurns int // replay only the last n user turns; 0 replays all
+	mu         sync.Mutex
+	tr         *translator
+	held       string // checksum through the last applied event
+	applied    int    // events applied, an index into /history
+	synced     bool   // a live frame has chained onto held since (re)connecting
+	queueEmpty bool
+	turn       *turn
+	pending    map[string]interrupt // unanswered permission requests, by tool call
+	asked      map[string]bool      // permission requests already sent to the client
+	askIDs     map[string]int64     // the client request still open for each, by interrupt
+	prefix     string               // prepended to the first prompt
+	model      string               // the picked model, sent with each prompt
+	convModel  string               // the conversation's saved model
+	// shownOptions is the picker last sent to the client.
+	shownOptions []byte
+	live         bool // attached: runs from elsewhere arrive as session/push
+	running      bool // an agent run is in flight, whoever started it
+	pushing      bool // a session/push is open for a run from elsewhere
+	pushDone     func(context.Context, any) error
+	replayTurns  int // replay only the last n user turns; 0 replays all
 
 	approveURL string      // the web UI page that answers requests
 	noAnswer   bool        // the server refuses permission answers from us
