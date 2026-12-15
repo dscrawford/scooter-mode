@@ -46,6 +46,18 @@ the `scooter` binary on `PATH` (`nix profile install github:chadac-me/scooter-mo
   but never sent shows as "New conversation (draft)". `F` switches to the
   flat table (`scooter-list-view`). When the sign-in can't see which
   folder holds what (an API key), the list shows the table.
+- Scooter deletes a conversation that has been idle longer than its
+  folder's retention policy; a folder without one uses its parent's, and
+  an unfiled conversation the server's default. Starred ones are kept.
+  `L` on a folder sets its policy from the web's choices: the inherited
+  one ("Default (30 days)", "Same as Work (1 week)"), Never, 1 day, 1
+  week, 30 days, or Custom… (a number of hours, days or weeks, up to 10
+  years). A folder's heading shows its own policy (`⧗ 1 week`, `∞`; the
+  hourglass is a nerd-icons one when installed), and a row's details say
+  when it will be deleted. In the last tenth of its
+  lifetime, and at least its last day, the Active column counts down
+  (`⧗23h`, face `scooter-list-expiring`). Boards are managed by Scooter,
+  so their policy is set on the server, not here.
 - Models: `=` in the list or board, `C-c s =` anywhere, or agent-shell's
   `C-c C-v` in a Scooter shell (`scooter-set-model`) picks the
   conversation's model, as the web picker does. The pick is saved on the
