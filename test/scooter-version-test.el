@@ -107,7 +107,7 @@ the warnings shown, oldest first."
                 (scooter-about)
                 (with-current-buffer "*scooter-about*"
                   (let ((text (buffer-string)))
-                    (should (string-match-p "^  scooter-mode  0\\.1\\.0 (synced against Scooter 1\\.6\\.0)$" text))
+                    (should (string-match-p "^  scooter-mode  0\\.1\\.0 (synced against Scooter 1\\.6\\.0, main 2469e13)$" text))
                     (should (string-match-p "^  bridge        v0\\.3\\.1$" text))
                     (should (string-match-p
                              "^  home   v1\\.8\\.0  (newer than scooter-mode knows)  https://github\\.com/chadac-me/scooter/tree/v1\\.8\\.0$"
@@ -136,6 +136,8 @@ the warnings shown, oldest first."
         (scooter-version--cache (make-hash-table :test #'eq)))
     (should (equal (scooter-version-missing 'home "/contrib-api/apikeys/keys")
                    "Managing API keys needs the `apikeys' contrib, which home doesn't enable"))
+    (should (equal (scooter-version-missing 'home "/conversations/c1/contrib-api/mcpservers/servers")
+                   "Managing MCP servers needs the `mcpservers' contrib, which home doesn't enable"))
     (should (equal (scooter-version-missing 'home "/conversations/c1/contrib-api/kanban/card")
                    "The kanban board needs the `kanban' contrib, which home doesn't enable"))
     (should (equal (scooter-version-missing 'home "/roles")

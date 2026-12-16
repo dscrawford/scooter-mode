@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'scooter)
 (require 'scooter-admin)
+(require 'scooter-link)
 
 ;; Keep tests away from the user's auth-source files.
 (setq auth-sources nil)
@@ -349,6 +350,7 @@
          (scooter-list--saved-folds nil)
          (scooter-whoami--cache (make-hash-table :test #'eq)))
      (cl-letf (((symbol-function 'scooter-list--fetch) (lambda (_) ,convs))
+               ((symbol-function 'scooter-list--fetch-default) #'ignore)
                ((symbol-function 'scooter-list--fetch-folders) (lambda (_) scooter-test--folders))
                ((symbol-function 'scooter-list--start-streams) #'ignore))
        (save-window-excursion
@@ -374,12 +376,82 @@
     (cl-flet ((col (re) (goto-char (point-min)) (re-search-forward re) (goto-char (match-beginning 0)) (current-column)))
       (should (= (col "Model") (col "m1"))))))
 
+;;;; Link labels
+
+(defconst scooter-test--link-kinds
+  ;; Every (source . resourceType) chadac-me/scooter links, with its full
+  ;; and short label.  A kind added to `scooter-link-kinds' must be added
+  ;; here too, or `scooter-test-link-kinds-are-all-labelled' fails.
+  '((("github" . "pr") "GitHub PR #12: Fix login" "#12")
+    (("github" . "pull_request") "GitHub (ghe.corp.com) PR: o/r #7" "#7")
+    (("github" . "issue") "GitHub issue #3: Crash" "#3")
+    (("gitlab" . "mr") "GitLab MR !4: Bump" "!4")
+    (("gitlab" . "merge_request") "GitLab MR !5" "!5")
+    (("gitlab" . "issue") "GitLab issue #6: Flaky" "#6")
+    (("jira" . "issue") "Jira issue ABC-1" "ABC-1")
+    (("slack" . "thread") "Slack thread: #ops thread" "Slack")
+    (("atlassian-confluence" . "page") "Confluence page: Runbook" "Confluence"))
+  "Each link kind the server makes, its full label and its short one.")
+
+(defun scooter-test--fake-links ()
+  "The links test/fake-server.el serves, one of every kind."
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url))))
+      (append (alist-get 'links (scooter-request 'home "GET" "/conversations/c1/links")) nil))))
+
+(ert-deftest scooter-test-link-kinds-are-all-labelled ()
+  (should (equal (mapcar #'car scooter-link-kinds) (mapcar #'car scooter-test--link-kinds)))
+  (let ((scooter-link-icons nil)
+        (links (scooter-test--fake-links)))
+    (pcase-dolist (`(,kind ,full ,short) scooter-test--link-kinds)
+      (let ((link (seq-find (lambda (l) (equal (cons (alist-get 'source l) (alist-get 'resourceType l)) kind))
+                            links)))
+        (should link)
+        (should (assoc (car kind) scooter-link-sources))
+        (should (equal (scooter-link-label link) full))
+        (should (equal (scooter-link-label link t) short))))))
+
+(ert-deftest scooter-test-link-label-fallback ()
+  (let ((scooter-link-icons nil))
+    (should (equal (scooter-link-label '((source . "jenkins") (resourceType . "build_run")
+                                         (url . "https://ci.example/job/app/42/")))
+                   "Jenkins build run"))
+    (should (equal (scooter-link-label '((source . "spinnaker") (resourceType . "pipeline") (title . "deploy")) t)
+                   "Spinnaker"))
+    ;; The list's bare sources, from rows with no links.
+    (should (equal (scooter-link-label '((source . "jira"))) "Jira"))
+    (should (equal (scooter-link-label '((source . "github") (resourceType . "pr")
+                                         (url . "https://www.github.com/o/r/pull/1")))
+                   "GitHub PR #1"))))
+
+(ert-deftest scooter-test-link-icons ()
+  (let ((link '((source . "gitlab") (resourceType . "mr") (url . "https://gitlab.com/g/p/-/merge_requests/4"))))
+    (let ((scooter-link-icons nil))
+      (should-not (scooter-link-source-icon link)))
+    (if (locate-library "nerd-icons")
+        (should (string-suffix-p " !4" (scooter-link-label link t)))
+      (let* ((label (scooter-link-label link t 'scooter-list-link)))
+        (should (equal label "● !4"))
+        (should (equal (get-text-property 0 'font-lock-face label) '(:foreground "#FC6D26")))
+        (should (eq (get-text-property 2 'font-lock-face label) 'scooter-list-link))
+        (should (equal (get-text-property 2 'help-echo label) (alist-get 'url link))))
+      (should (eq (get-text-property 0 'font-lock-face (scooter-link-source-icon '((source . "jenkins")))) 'shadow)))))
+
+(ert-deftest scooter-test-list-pad-to-keeps-a-gap ()
+  (let ((short (scooter-list--pad-to "Jira" 10))
+        (long (scooter-list--pad-to "GitHub (ghe.corp.com)" 10)))
+    (should (equal (get-text-property 4 'display short) '(space :align-to 10)))
+    ;; Past the stop, a real space: :align-to would draw it zero-wide.
+    (should (equal long "GitHub (ghe.corp.com) "))
+    (should-not (get-text-property 21 'display long))))
+
 (ert-deftest scooter-test-list-link-labels ()
-  (should (equal (scooter-list--col-links
-                  '((links . [((source . "github") (url . "https://github.com/o/r/pull/12"))
-                              ((source . "slack"))])))
-                 "#12 slack"))
-  (should (equal (scooter-list--col-links '((sources "jira"))) "jira")))
+  (let ((scooter-link-icons nil))
+    (should (equal (scooter-list--col-links
+                    '((links . [((source . "github") (url . "https://github.com/o/r/pull/12"))
+                                ((source . "slack"))])))
+                   "#12 Slack"))
+    (should (equal (scooter-list--col-links '((sources "jira"))) "Jira"))))
 
 ;;;; PR and MR states on links
 
@@ -424,14 +496,14 @@
 (ert-deftest scooter-test-list-shows-link-states ()
   (let ((scooter-link-icons nil))
     (let ((cell (scooter-list--col-links `((links . [,(scooter-test--pr "merged") ((source . "slack"))])))))
-      (should (equal cell "#12 slack"))
+      (should (equal cell "#12 Slack"))
       (should (eq (get-text-property 0 'font-lock-face cell) 'scooter-link-merged))
       (should (eq (get-text-property 4 'font-lock-face cell) 'scooter-list-link)))
     (scooter-test-with-list (list `((id . "a") (title . "T") (links . [,(scooter-test--pr "closed")])))
       (goto-char (point-min))
       (search-forward "● T")
       (magit-section-show (magit-current-section))
-      (should (string-match-p "links +github +pull_request +#12 Closed: Fix login"
+      (should (string-match-p "links +GitHub +PR +#12 Closed: Fix login"
                               (buffer-substring-no-properties (point-min) (point-max)))))))
 
 (ert-deftest scooter-test-link-icons-key ()
@@ -442,6 +514,20 @@
     (with-temp-buffer
       (scooter-toggle-link-icons)
       (should-not scooter-link-icons))))
+
+(ert-deftest scooter-test-link-label-with-a-state ()
+  (let ((scooter-link-icons nil)
+        (pr (scooter-test--pr "merged")))
+    ;; The state's colour and tooltip win over the label's face and URL.
+    (let ((s (scooter-link-label pr t 'scooter-list-link)))
+      (should (equal s "#12"))
+      (should (eq (get-text-property 0 'font-lock-face s) 'scooter-link-merged))
+      (should (equal (get-text-property 0 'help-echo s) "Merged: Fix login")))
+    (should (equal (scooter-link-label pr) "Merged: GitHub PR #12: Fix login")))
+  ;; A broker auto-link says pr or mr, a webhook pull_request: all reviews.
+  (should (scooter-link-review-p '((source . "github") (resourceType . "pr"))))
+  (should (scooter-link-review-p '((source . "gitlab") (resourceType . "merge_request"))))
+  (should-not (scooter-link-review-p '((source . "github") (resourceType . "issue")))))
 
 (ert-deftest scooter-test-list-redraws-when-a-pr-state-changes ()
   ;; The fake server's PR is open, then merged, and its event stream
@@ -616,6 +702,123 @@
     (should (oref (magit-current-section) hidden))
     (scooter-test--goto "    Sub")
     (should (invisible-p (point)))))
+
+;;; Retention
+
+(ert-deftest scooter-test-retention-labels-and-limits ()
+  (should (equal (mapcar #'scooter-retention-label '(0 1 12 24 72 168 336 720))
+                 '("never" "1 hour" "12 hours" "1 day" "3 days" "1 week" "2 weeks" "30 days")))
+  (should (= (scooter-retention-parse " 2 " "weeks") 336))
+  (should (= (scooter-retention-parse "87600" "hours") 87600))
+  (dolist (bad '(("0" "days") ("1.5" "days") ("" "hours") ("-1" "hours") ("522" "weeks")))
+    (should-error (apply #'scooter-retention-parse bad) :type 'user-error))
+  ;; A custom value sorts among the presets, after Never.
+  (should (equal (mapcar #'car (scooter-retention-choices 72 "Default (30 days)"))
+                 '("Default (30 days)" "Never" "1 day" "3 days" "1 week" "30 days" "Custom…"))))
+
+(ert-deftest scooter-test-retention-warns-in-the-last-tenth-or-day ()
+  (let ((hour 3600000))
+    ;; 30 days: warned from 3 days out.
+    (should-not (scooter-retention-left `(:hours 720 :at ,(* 73 hour)) 0))
+    (should (equal (scooter-retention-left `(:hours 720 :at ,(* 71 hour)) 0) "2d"))
+    ;; 1 day: warned all day, in hours, then "<1h" until the sweep.
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(* 23.5 hour)) 0) "23h"))
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(* 0.5 hour)) 0) "<1h"))
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(- hour)) 0) "<1h"))
+    (should-not (scooter-retention-left '(:hours 24) 0))))
+
+(ert-deftest scooter-test-list-shows-when-conversations-are-deleted ()
+  (let* ((now (* 1000 (float-time)))
+         (scooter-link-icons nil)
+         (scooter-test--folders
+          (list :folders '(((id . "starred") (name . "Starred") (kind . "starred") (locked . t)
+                            (conversationLifetimeHours . 0))
+                           ((id . "f1") (name . "Work") (kind . "user") (position . 1)
+                            (conversationLifetimeHours . 24))
+                           ((id . "f2") (name . "Sub") (kind . "user") (parentId . "f1") (position . 1))
+                           ((id . "f3") (name . "Keep") (kind . "user") (position . 2)
+                            (conversationLifetimeHours . 0)))
+                :placements '((a . "f2") (c . "f3") (s . "starred"))
+                :placed t)))
+    (scooter-test-with-list
+        (list `((id . "a") (title . "Soon") (lastActivityAt . ,(- now (* 2.5 3600000))))
+              `((id . "b") (title . "Later") (lastActivityAt . ,(- now 86400000)))
+              `((id . "c") (title . "Kept") (lastActivityAt . ,(- now 86400000)))
+              `((id . "s") (title . "Starred one") (starred . t) (lastActivityAt . 1)))
+      (puthash 'home '((id . "me") (retention (defaultLifetimeHours . 720))) scooter-whoami--cache)
+      (scooter-list-refresh)
+      (let ((text (buffer-string)))
+        ;; Folder headings name their own policy; Sub inherits Work's.
+        (should (string-match-p "^  Work (0)  ⧗ 1 day\n    Sub (1)\n" text))
+        (should (string-match-p "^  Keep (1)  ∞\n" text))
+        ;; Inside the warning window the Active cell counts down.
+        (should (string-match-p "^● Soon .* ⧗21h$" text))
+        (should (string-match-p "^● Later .* 1d$" text)))
+      (scooter-test--goto "⧗21h")
+      (search-forward "⧗")
+      (should (eq (get-text-property (point) 'font-lock-face) 'scooter-list-expiring))
+      (cl-flet ((cleanup (id) (scooter-list--cleanup 'home (seq-find (lambda (c) (equal (alist-get 'id c) id))
+                                                                       (cdar scooter-list--data)))))
+        (should (string-match-p "\\`[-0-9]+ [0-9:]+ (in 21h), after 1 day idle, Work's policy\\'" (cleanup "a")))
+        (should (eq (get-text-property 0 'font-lock-face (cleanup "a")) 'scooter-list-expiring))
+        (should (string-match-p "\\`[-0-9]+ [0-9:]+, after 30 days idle, the default\\'" (cleanup "b")))
+        (should (equal (cleanup "c") "never, Keep's policy"))
+        (should (equal (cleanup "s") "never, starred")))
+      ;; The expanded row says it too.
+      (scooter-test--goto "Soon")
+      (magit-section-show (magit-current-section))
+      (should (string-match-p "^     cleanup +[-0-9]+ [0-9:]+ (in 21h), after 1 day idle" (buffer-string))))))
+
+(defmacro scooter-test-with-retention (&rest body)
+  "Run BODY in the folder list of the fake server, signed in as a member."
+  (declare (indent 0))
+  `(scooter-test-as "member" url
+     (let ((scooter-list-view 'folders)
+           (scooter-link-icons nil)
+           (scooter-list-folds-file (make-temp-file "scooter-folds"))
+           (scooter-list--folds-loaded t)
+           (scooter-list--saved-folds nil))
+       (cl-letf (((symbol-function 'scooter-list--start-streams) #'ignore))
+         (save-window-excursion
+           (scooter-list 'home)
+           (unwind-protect (progn ,@body)
+             (when (get-buffer "*scooter: home*") (kill-buffer "*scooter: home*"))
+             (ignore-errors (delete-file scooter-list-folds-file))))))))
+
+(defun scooter-test--set-retention (heading &rest answers)
+  "Run `scooter-list-retention' on HEADING, giving ANSWERS to its prompts.
+Return the choices the first prompt offered."
+  (let (offered)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_p table &rest _)
+                 (unless offered (setq offered (all-completions "" table)))
+                 (pop answers)))
+              ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (scooter-test--goto heading)
+      (call-interactively #'scooter-list-retention))
+    offered))
+
+(ert-deftest scooter-test-list-retention-round-trips-the-server ()
+  (scooter-test-with-retention
+    ;; The default comes from /whoami, as the web's "Default (30 days)".
+    (should (equal (scooter-test--set-retention "  Work" "1 week")
+                   '("Default (30 days)" "Never" "1 day" "1 week" "30 days" "Custom…")))
+    (should (string-match-p "^  Work (0)  ⧗ 1 week\n" (buffer-string)))
+    ;; A subfolder falls back to its parent; Custom… takes a number and a unit.
+    (should (equal (car (scooter-test--set-retention "    Sub" "Custom…" "days" "3"))
+                   "Same as Work (1 week)"))
+    (should (string-match-p "^    Sub (0)  ⧗ 3 days\n" (buffer-string)))
+    (should (equal (scooter-test--set-retention "    Sub" "Never")
+                   '("Same as Work (1 week)" "Never" "1 day" "3 days" "1 week" "30 days" "Custom…")))
+    (should (string-match-p "^    Sub (0)  ∞\n" (buffer-string)))
+    ;; Back to the default: the server is sent null and forgets it.
+    (scooter-test--set-retention "  Work" "Default (30 days)")
+    (should (string-match-p "^  Work (0)\n" (buffer-string)))
+    (should-not (alist-get 'conversationLifetimeHours
+                           (scooter-list--folder (plist-get (scooter-list--info 'home) :folders) "f1")))
+    (should-error (scooter-test--set-retention "    Sub" "Custom…" "hours" "0") :type 'user-error)
+    ;; A board is a locked folder: only its service sets its policy.
+    (should-error (scooter-test--set-retention "Roadmap") :type 'user-error)))
 
 (ert-deftest scooter-test-list-toggle-view ()
   (scooter-test-with-folders
@@ -915,10 +1118,11 @@
       '(("GET /conversations/c1/links"
          (links ((source . "github") (resourceType . "pull_request") (url . "https://gh/pr/1"))
                 ((source . "slack") (title . "no url")))))
-    (let ((kill-ring nil))
+    (let ((kill-ring nil)
+          (scooter-link-icons nil))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_p table &rest _)
-                   (should (equal (mapcar #'car table) '("github: pull request")))
+                   (should (equal (mapcar #'car table) '("GitHub (gh) PR")))
                    (caar table))))
         (scooter-links 'home "c1" t))
       (should (equal (car kill-ring) "https://gh/pr/1")))))
@@ -930,11 +1134,27 @@
     (let ((kill-ring nil) (scooter-link-icons nil))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_p table &rest _)
-                   (should (equal (mapcar #'car table) '("Merged: github: Fix login")))
+                   (should (equal (mapcar #'car table) '("Merged: GitHub PR #12: Fix login")))
                    (should (eq (get-text-property 0 'font-lock-face (caar table)) 'scooter-link-merged))
                    (caar table))))
         (scooter-links 'home "c1" t))
       (should (equal (car kill-ring) "https://github.com/o/r/pull/12")))))
+
+(ert-deftest scooter-test-links-offers-every-kind ()
+  (require 'scooter-conversation)
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url)))
+          (scooter-link-icons nil)
+          (offered nil))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_p table &rest _)
+                   (setq offered (mapcar #'car table))
+                   "Confluence page: Runbook"))
+                ((symbol-function 'browse-url) (lambda (u &rest _) (push u offered))))
+        (scooter-links 'home "c1"))
+      (should (equal (car offered) "https://x.atlassian.net/wiki/spaces/S/pages/9"))
+      (should (equal (cdr offered)
+                     (append (mapcar #'cadr scooter-test--link-kinds) '("Jenkins build run")))))))
 
 (ert-deftest scooter-test-conversation-target-in-the-list ()
   (require 'scooter-conversation)
@@ -1527,3 +1747,14 @@ profile.  `scooter-auth-browsers' holds just this Chromium."
             (should-not (string-match-p "bob@x\\.com" (funcall text)))
             (should (string-match-p "alice@x\\.com" (funcall text))))
         (kill-buffer "*scooter-admin: home*")))))
+
+(ert-deftest scooter-test-mcp-servers-against-fake-server ()
+  ;; Through curl: a contrib that's off says so, and a 400 shows mcpservers' detail.
+  (require 'scooter-mcp)
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url))))
+      (should (equal (scooter-mcp--get 'home "servers") (scooter-mcp-off-message 'home)))
+      (should (equal (alist-get 'spec (car (scooter-mcp--get 'home "catalog"))) "mcp-server-fetch"))
+      (let ((err (should-error (scooter-mcp-request 'home "POST" "servers" '((kind . "cargo")))
+                               :type 'user-error)))
+        (should (equal (cadr err) "kind must be one of npm, pypi, nixpkgs"))))))

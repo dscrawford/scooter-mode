@@ -22,15 +22,22 @@
 (require 'scooter-http)
 (require 'scooter-list)
 (require 'scooter-link)
+(require 'scooter-models)
 (require 'scooter-agent-shell)
 (require 'scooter)
+
+(defvar scooter-session--server)
+(defvar scooter-session--id)
+(declare-function agent-shell-set-session-model "agent-shell")
 
 (defun scooter-conversation-target (&optional ask)
   "Return (SERVER ID) for the conversation these commands act on.
 That is this Scooter shell's, the row or card at point in `scooter-list'
-or `scooter-kanban', or,
+or `scooter-kanban', the one `scooter-session' shows, or,
 with ASK or anywhere else, one read from a server."
   (or (and (not ask) (scooter-agent-shell-conversation))
+      (and (not ask) (derived-mode-p 'scooter-session-mode)
+           (list scooter-session--server scooter-session--id))
       (and (not ask) (derived-mode-p 'scooter-list-mode 'scooter-kanban-mode)
            (let ((e (scooter-list--at-point)))
              (list (car e) (scooter-list--id e))))
@@ -117,6 +124,27 @@ with ASK or anywhere else, one read from a server."
       ("files" (browse-url (scooter-server-url server (format "/c/%s/files/" id)))))))
 
 ;;;###autoload
+(defun scooter-set-model (server id)
+  "Pick SERVER's conversation ID's model; it is saved with no message sent.
+In a Scooter shell this is the shell's own model picker; elsewhere it
+acts on the row or card at point, or, with a prefix argument, asks."
+  (interactive (scooter-conversation-target current-prefix-arg))
+  (if (and (not current-prefix-arg) (scooter-agent-shell-conversation))
+      (call-interactively #'agent-shell-set-session-model)
+    (let* ((catalog (scooter-models-catalog server id))
+           (current (alist-get 'model (scooter-request server "GET" (scooter-conversation--path id))))
+           (value (or (scooter-models-read catalog (format "Model for %s: " id) current)
+                      (and current
+                           ;; No route clears a pick, so pin what the default resolves to.
+                           (scooter-models-default-value catalog)))))
+      (if (not value)
+          (message "Scooter: %s already uses the default" id)
+        (scooter-models-set server id value)
+        (message "Scooter: %s now uses %s" id (scooter-models-bare value))
+        (when (derived-mode-p 'scooter-list-mode 'scooter-kanban-mode)
+          (revert-buffer))))))
+
+;;;###autoload
 (defun scooter-sandbox (server id)
   "Show SERVER's conversation ID's sandbox and pick an action for it.
 In a Scooter shell or `scooter-list', act on that conversation; with a
@@ -178,16 +206,7 @@ The conversation is chosen as for `scooter-sandbox'."
 
 ;;;; Links
 
-(defun scooter-conversation-link-label (link)
-  "Return LINK's label, as `scooter-list' shows it."
-  (let-alist link
-    (format "%s: %s" .source (or .title (string-replace "_" " " (or .resourceType "link"))))))
-
-(defun scooter-conversation--link-choice (link)
-  "Return LINK's completion candidate: its label, after a PR or MR's state."
-  (scooter-link-decorate link (string-join (delq nil (list (scooter-link-state-label link)
-                                                           (scooter-conversation-link-label link)))
-                                           ": ")))
+(defalias 'scooter-conversation-link-label #'scooter-link-label)
 
 ;;;###autoload
 (defun scooter-links (server id &optional copy)
@@ -197,7 +216,7 @@ prefix argument copies instead of opening."
   (interactive (append (scooter-conversation-target) (list current-prefix-arg)))
   (let* ((links (seq-filter (lambda (l) (alist-get 'url l))
                             (alist-get 'links (scooter-request server "GET" (scooter-conversation--path id "/links")))))
-         (table (or (mapcar (lambda (l) (cons (scooter-conversation--link-choice l) (alist-get 'url l))) links)
+         (table (or (mapcar (lambda (l) (cons (scooter-link-label l) (alist-get 'url l))) links)
                     (user-error "No links on this conversation")))
          (url (cdr (assoc (completing-read (if copy "Copy link: " "Open link: ") table nil t) table))))
     (if copy

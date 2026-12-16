@@ -7,8 +7,9 @@
 
 ;; Commands that change a board itself: make, rename and delete boards;
 ;; add, rename, reorder and delete its stages and tags; write its skills,
-;; the notes every agent on the board reads.  A board's stages, tags and
-;; skills save together, so each command sends the whole layout as it
+;; the notes every agent on the board reads; and its gates, the checks a
+;; card passes as its agent moves it on.  A board's stages, tags, skills
+;; and gates save together, so each command sends the whole layout as it
 ;; should end up, as the web UI's Edit board does.
 ;;
 ;; Also the user's personal skills (the settings page's Skills: a name,
@@ -56,10 +57,10 @@
                               (scooter-kanban--board-path (plist-get board :id)))
       (scooter-kanban--after-change))))
 
-;;;; Layout: stages, tags and skills
+;;;; Layout: stages, tags, skills and gates
 
 (defun scooter-kanban-edit--layout (board)
-  "Return BOARD's stages, tags and skills as a PUT body would carry them."
+  "Return BOARD's stages, tags, skills and gates as a PUT body would carry them."
   (list :stages (mapcar (lambda (s) `((id . ,(alist-get 'id s)) (name . ,(alist-get 'label s))))
                         (plist-get board :stages))
         :tags (mapcar (lambda (tag) `((id . ,(alist-get 'id tag)) (name . ,(alist-get 'name tag))
@@ -67,16 +68,29 @@
                       (plist-get board :tags))
         :skills (mapcar (lambda (k) `((id . ,(alist-get 'id k)) (name . ,(alist-get 'name k))
                                       (body . ,(alist-get 'body k))))
-                        (plist-get board :skills))))
+                        (plist-get board :skills))
+        :gates (mapcar (lambda (g) `((id . ,(alist-get 'id g)) (stage . ,(alist-get 'stage g))
+                                     (direction . ,(or (alist-get 'direction g) "leave"))
+                                     (kind . ,(alist-get 'kind g)) (name . ,(alist-get 'name g))
+                                     (prompt . ,(or (alist-get 'prompt g) ""))
+                                     (skill . ,(or (alist-get 'skill g) ""))))
+                       (plist-get board :gates))))
 
 (defun scooter-kanban-edit--save (board change)
-  "Save BOARD's layout after CHANGE, a function of the layout plist."
-  (let ((layout (funcall change (scooter-kanban-edit--layout board))))
-    (scooter-kanban-request (plist-get board :server) "PUT"
-                            (scooter-kanban--board-path (plist-get board :id))
-                            `((stages . ,(vconcat (plist-get layout :stages)))
-                              (tags . ,(vconcat (plist-get layout :tags)))
-                              (skills . ,(vconcat (plist-get layout :skills)))))
+  "Save BOARD's layout after CHANGE, a function of the layout plist.
+A gate goes with its stage: one on a stage the layout drops goes too.
+The server's refusal (a gate without a prompt, say) is shown as its reason."
+  (let* ((layout (funcall change (scooter-kanban-edit--layout board)))
+         (saved (delq nil (mapcar (lambda (s) (alist-get 'id s)) (plist-get layout :stages))))
+         (gates (seq-filter (lambda (g) (member (alist-get 'stage g) saved)) (plist-get layout :gates))))
+    (condition-case err
+        (scooter-kanban-request (plist-get board :server) "PUT"
+                                (scooter-kanban--board-path (plist-get board :id))
+                                `((stages . ,(vconcat (plist-get layout :stages)))
+                                  (tags . ,(vconcat (plist-get layout :tags)))
+                                  (skills . ,(vconcat (plist-get layout :skills)))
+                                  (gates . ,(vconcat gates))))
+      (scooter-http-error (user-error "Could not save the board: %s" (scooter-kanban-error-detail err))))
     (scooter-kanban--after-change)))
 
 (defun scooter-kanban-edit--swap (list i j)
@@ -400,6 +414,110 @@ and the body."
        board (lambda (l) (plist-put l :skills (seq-remove (lambda (k) (equal (alist-get 'id k) id))
                                                           (plist-get l :skills))))))))
 
+;;;; Gates
+
+;; A gate is edited as a file, like a skill: front matter with its name,
+;; stage, direction, kind and skill over its prompt, what the agent must
+;; do and what counts as passing.
+
+(defconst scooter-kanban-edit--gate-kinds '("prompt" "approval")
+  "Gate kinds: the agent carries out a prompt; the user grants an approval.")
+
+(defconst scooter-kanban-edit--gate-directions '("leave" "enter")
+  "Whether a card passes a gate to leave its stage or to enter it.")
+
+(defun scooter-kanban-edit--gate (board)
+  "Return the gate id at point on BOARD, or read one."
+  (scooter-kanban-edit--at 'scooter-kanban-gate-section board :gates "Gate: "))
+
+(defun scooter-kanban-edit--named (items key name what)
+  "Return the id of the ITEMS entry whose KEY is NAME, ignoring case.
+WHAT names them in the error listing the choices."
+  (or (alist-get 'id (seq-find (lambda (i) (equal (downcase (alist-get key i)) (downcase name))) items))
+      (user-error "No %s called \"%s\"; one of: %s" what name
+                  (mapconcat (lambda (i) (alist-get key i)) items ", "))))
+
+(defun scooter-kanban-edit--one-of (value choices key)
+  "Return VALUE, the front matter's KEY, when it is one of CHOICES; else signal."
+  (let ((value (downcase value)))
+    (if (member value choices) value
+      (user-error "The %s is one of %s" key (string-join choices ", ")))))
+
+(defun scooter-kanban-edit--gate-file (board gate &optional stage)
+  "Edit BOARD's GATE as a file, or a new one on STAGE when GATE is nil."
+  (let* ((id (alist-get 'id gate))
+         (skills (plist-get board :skills))
+         (skill (seq-find (lambda (k) (equal (alist-get 'id k) (alist-get 'skill gate))) skills)))
+    (scooter-kanban-edit-file
+     (format "*scooter-gate: %s (%s)*" (or (alist-get 'name gate) "new") (plist-get board :name))
+     `(("name" . ,(or (alist-get 'name gate) ""))
+       ("stage" . ,(scooter-kanban-stage-name board (or (alist-get 'stage gate) stage)))
+       ("direction" . ,(or (alist-get 'direction gate) "leave"))
+       ("kind" . ,(or (alist-get 'kind gate) "prompt"))
+       ("skill" . ,(or (alist-get 'name skill) "")))
+     (alist-get 'prompt gate)
+     (lambda (fields body)
+       (let* ((name (scooter-kanban-edit-field fields "name" t))
+              (stage (scooter-kanban-edit--named (plist-get board :stages) 'label
+                                                 (scooter-kanban-edit-field fields "stage" t) "stage"))
+              (direction (scooter-kanban-edit--one-of (scooter-kanban-edit-field fields "direction" t)
+                                                      scooter-kanban-edit--gate-directions "direction"))
+              (kind (scooter-kanban-edit--one-of (scooter-kanban-edit-field fields "kind" t)
+                                                 scooter-kanban-edit--gate-kinds "kind"))
+              (prompt-p (equal kind "prompt"))
+              (skill-name (scooter-kanban-edit-field fields "skill"))
+              (skill (if (and prompt-p (not (string-empty-p skill-name)))
+                         (scooter-kanban-edit--named skills 'name skill-name "board skill")
+                       ""))
+              (prompt (if prompt-p body "")))
+         (when (and prompt-p (string-empty-p prompt) (string-empty-p skill))
+           (user-error "A prompt gate needs a prompt, or a board skill to follow"))
+         (let ((new `((stage . ,stage) (direction . ,direction) (kind . ,kind)
+                      (name . ,name) (prompt . ,prompt) (skill . ,skill))))
+           (scooter-kanban-edit--save
+            board (lambda (l)
+                    (plist-put l :gates
+                               (if id
+                                   (mapcar (lambda (g) (if (equal (alist-get 'id g) id) (cons `(id . ,id) new) g))
+                                           (plist-get l :gates))
+                                 (append (plist-get l :gates) (list new)))))))
+         (message "Saved the gate %s" name))))))
+
+(defun scooter-kanban-add-gate ()
+  "Write a new gate on the stage at point, in a buffer; C-c C-c saves it."
+  (interactive)
+  (let* ((board (scooter-kanban-board-at-point))
+         (s (scooter-kanban-section-of 'scooter-kanban-stage-section)))
+    (scooter-kanban-edit--gate-file board nil (if s (oref s value)
+                                                (alist-get 'id (car (plist-get board :stages)))))))
+
+(defun scooter-kanban-edit-gate ()
+  "Edit the gate at point as a file: its settings, then its prompt."
+  (interactive)
+  (let* ((board (scooter-kanban-board-at-point))
+         (id (scooter-kanban-edit--gate board)))
+    (scooter-kanban-edit--gate-file board (scooter-kanban-gate board id))))
+
+(defun scooter-kanban-delete-gate ()
+  "Delete the gate at point; what cards passed on it goes too."
+  (interactive)
+  (let* ((board (scooter-kanban-board-at-point))
+         (id (scooter-kanban-edit--gate board)))
+    (when (yes-or-no-p (format "Delete the gate %s? " (alist-get 'name (scooter-kanban-gate board id))))
+      (scooter-kanban-edit--save
+       board (lambda (l) (plist-put l :gates (seq-remove (lambda (g) (equal (alist-get 'id g) id))
+                                                         (plist-get l :gates))))))))
+
+(defun scooter-kanban-gate-up ()
+  "Move the gate at point one place earlier: gates are met in order."
+  (interactive)
+  (scooter-kanban-edit--shift :gates 'scooter-kanban-gate-section "Gate: " -1))
+
+(defun scooter-kanban-gate-down ()
+  "Move the gate at point one place later."
+  (interactive)
+  (scooter-kanban-edit--shift :gates 'scooter-kanban-gate-section "Gate: " 1))
+
 ;;;; Personal skills
 
 (defun scooter-kanban-edit--user-skill-path (id)
@@ -486,11 +604,12 @@ Its name, when to use it and whether it's enabled go in the front matter."
 
 ;;;###autoload
 (defun scooter-kanban-edit-at-point ()
-  "Edit what's at point: a personal or board skill as a file, or a card's text."
+  "Edit what's at point: a skill or gate as a file, or a card's text."
   (interactive)
   (cond
    ((scooter-kanban-user-skill-at-point) (scooter-kanban-edit-user-skill))
    ((scooter-kanban-section-of 'scooter-kanban-skill-section) (scooter-kanban-edit-skill))
+   ((scooter-kanban-section-of 'scooter-kanban-gate-section) (scooter-kanban-edit-gate))
    ((scooter-kanban-hook-at-point) (user-error "Hooks are the deployment's; ! turns this one on or off"))
    (t (scooter-kanban-edit-description))))
 
@@ -507,7 +626,7 @@ Its name, when to use it and whether it's enabled go in the front matter."
 
 ;;;###autoload (autoload 'scooter-kanban-edit-dispatch "scooter-kanban-edit" nil t)
 (transient-define-prefix scooter-kanban-edit-dispatch ()
-  "Edit the board at point: its stages, tags and skills; and your skills and hooks."
+  "Edit the board at point: its stages, tags, skills and gates; and your skills and hooks."
   [["Stage at point"
     ("a" "Add after" scooter-kanban-add-stage)
     ("r" "Rename" scooter-kanban-rename-stage)
@@ -526,6 +645,12 @@ Its name, when to use it and whether it's enabled go in the front matter."
     ("e" "Edit as a file" scooter-kanban-edit-skill)
     ("S" "Rename" scooter-kanban-rename-skill)
     ("k" "Delete" scooter-kanban-delete-skill)]
+   ["Gate at point"
+    ("g" "Add" scooter-kanban-add-gate)
+    ("G" "Edit as a file" scooter-kanban-edit-gate)
+    ("{" "Move up" scooter-kanban-gate-up)
+    ("}" "Move down" scooter-kanban-gate-down)
+    ("X" "Delete" scooter-kanban-delete-gate)]
    ["Board"
     ("N" "New" scooter-kanban-new-board)
     ("R" "Rename" scooter-kanban-rename-board)

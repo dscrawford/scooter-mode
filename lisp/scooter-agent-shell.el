@@ -23,6 +23,8 @@
 (require 'scooter-install)
 (require 'scooter-list)
 (require 'scooter-oneshot)
+(require 'scooter-diagram)
+(require 'scooter-connections)
 
 (declare-function agent-shell-make-agent-config "agent-shell")
 (declare-function agent-shell-start "agent-shell")
@@ -32,6 +34,8 @@
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell--shutdown "agent-shell")
 (declare-function agent-shell--update-header-and-mode-line "agent-shell")
+(declare-function agent-shell--update-fragment "agent-shell")
+(declare-function agent-shell--send-permission-response "agent-shell")
 (declare-function scooter-tramp-file-name "scooter-tramp")
 (defvar agent-shell-agent-configs)
 (defvar agent-shell--state)
@@ -170,20 +174,33 @@ A buffer the user renamed keeps its name."
                        'face 'scooter-oneshot 'help-echo scooter-oneshot-help)))))
 
 (defun scooter-agent-shell--mark-header (&rest _)
-  "Put the one-shot label in front of agent-shell's header."
-  (when-let* ((label (scooter-agent-shell--oneshot-label)))
-    (setq header-line-format (list label header-line-format))))
+  "Put the one-shot and run status labels in front of agent-shell's header."
+  (when-let* ((labels (delq nil (list (scooter-agent-shell--oneshot-label)
+                                      (scooter-agent-shell--run-label)))))
+    (setq header-line-format (append labels (list header-line-format)))))
 
 (advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--mark-header)
 
 (defun scooter-agent-shell--on-notification (event)
   "Handle the bridge's own session updates in EVENT; non-nil if handled."
-  (when (equal (map-nested-elt (map-elt event :acp-notification) '(params update sessionUpdate))
-               "scooter_conversation_deleted")
-    (when-let* ((buf (map-elt (map-elt event :state) :buffer))
-                ((buffer-live-p buf)))
-      (with-current-buffer buf (scooter-agent-shell--deleted)))
-    t))
+  (let ((update (map-nested-elt (map-elt event :acp-notification) '(params update)))
+        (buf (map-elt (map-elt event :state) :buffer)))
+    (pcase (map-elt update 'sessionUpdate)
+      ("scooter_conversation_deleted"
+       (when (buffer-live-p buf)
+         (with-current-buffer buf (scooter-agent-shell--deleted)))
+       t)
+      ("scooter_run_status"
+       (when (buffer-live-p buf)
+         (with-current-buffer buf (scooter-agent-shell--set-run-status update)))
+       t))))
+
+(defun scooter-agent-shell--refresh-header ()
+  "Redraw this shell's header."
+  (if (fboundp 'agent-shell--update-header-and-mode-line)
+      (ignore-errors (agent-shell--update-header-and-mode-line))
+    (scooter-agent-shell--mark-header))
+  (force-mode-line-update))
 
 (defun scooter-agent-shell--deleted ()
   "Make this shell read-only after its conversation was deleted."
@@ -200,10 +217,221 @@ A buffer the user renamed keeps its name."
                             'font-lock-face 'scooter-oneshot 'face 'scooter-oneshot
                             'help-echo scooter-oneshot-help))))
     (setq buffer-read-only t)
-    (if (fboundp 'agent-shell--update-header-and-mode-line)
-        (ignore-errors (agent-shell--update-header-and-mode-line))
-      (scooter-agent-shell--mark-header))
-    (force-mode-line-update)))
+    (scooter-agent-shell--refresh-header)))
+
+;;;; Run status
+
+(defface scooter-run-starting '((t :inherit shadow))
+  "Face of a shell's header while its run starts."
+  :group 'scooter)
+
+(defface scooter-run-stalled '((t :inherit warning))
+  "Face of a shell's header while its run is stalled or retrying."
+  :group 'scooter)
+
+(defvar-local scooter-agent-shell--run-status nil
+  "This shell's run state: an alist of status, label, message, attempt, max.
+The bridge sends it as scooter_run_status.  A stall's label and message
+outlive the retries that follow it, until the run ends.")
+
+(defun scooter-agent-shell--set-run-status (update)
+  "Record the bridge's scooter_run_status UPDATE and redraw the header."
+  (let ((status (map-elt update 'status))
+        (old scooter-agent-shell--run-status))
+    (setq scooter-agent-shell--run-status
+          (pcase status
+            ((or 'nil "") nil)
+            ("stalled" (list (cons 'status status)
+                             (cons 'label (map-elt update 'label))
+                             (cons 'message (map-elt update 'message))))
+            ("retrying" (append (list (cons 'status status)
+                                      (cons 'attempt (map-elt update 'attempt))
+                                      (cons 'max (map-elt update 'max)))
+                                (seq-filter (lambda (c) (memq (car c) '(label message))) old)))
+            (_ (cons (cons 'status status) (assq-delete-all 'status (copy-alist old))))))
+    (scooter-agent-shell--refresh-header)))
+
+(defun scooter-agent-shell--run-text ()
+  "Return this shell's run state as a sentence, or nil when it has none."
+  (when-let* ((s scooter-agent-shell--run-status))
+    (let-alist s
+      (string-join
+       (delq nil (list (and .label (format "%s: %s" .label .message))
+                       (and .attempt (format "Retrying (%s/%s)." .attempt .max))
+                       (and (equal .status "starting") (not .label)
+                            "Starting: waiting for the sandbox, MCP servers and agent session.")))
+       " "))))
+
+(defun scooter-agent-shell--run-label ()
+  "Return this shell's run status header label, or nil."
+  (when-let* ((s scooter-agent-shell--run-status))
+    (let-alist s
+      (propertize (concat (cond (.attempt (format "⟳ %s, retrying %s/%s" (or .label "Stalled") .attempt .max))
+                                (.label (concat "⚠ " .label))
+                                (t "◷ Starting…"))
+                          " ")
+                  'face (if .label 'scooter-run-stalled 'scooter-run-starting)
+                  'help-echo (concat (scooter-agent-shell--run-text)
+                                     (substitute-command-keys
+                                      "\n\\[scooter-run-status] shows this again."))))))
+
+(defun scooter-agent-shell--status-buffer ()
+  "Return the Scooter shell to report on: this one, else the latest waiting one."
+  (if (scooter-agent-shell--server)
+      (current-buffer)
+    (seq-find (lambda (b) (buffer-local-value 'scooter-agent-shell--run-status b))
+              (buffer-list))))
+
+;;;###autoload
+(defun scooter-run-status ()
+  "Say what this Scooter shell's run is waiting on, as the server put it.
+Outside a Scooter shell, report on the most recent shell that is waiting."
+  (interactive)
+  (let ((buf (or (scooter-agent-shell--status-buffer)
+                 (user-error "Scooter: no shell is waiting on its run"))))
+    (message "%s: %s" (buffer-name buf)
+             (or (with-current-buffer buf (scooter-agent-shell--run-text))
+                 "not waiting on anything"))))
+
+;;;; Expired linked accounts
+
+(defcustom scooter-agent-shell-note-expired-accounts t
+  "Non-nil notes, when a shell opens, linked accounts that have expired.
+The note has a button into `scooter-connections' to link them again."
+  :type 'boolean
+  :group 'scooter)
+
+(defvar-local scooter-agent-shell--accounts-checked nil
+  "Non-nil once this shell has looked for expired linked accounts.")
+
+(defun scooter-agent-shell--note-expired (server)
+  "Note SERVER's expired linked accounts above this shell's prompt."
+  (when-let* ((rows (scooter-connections-expired server))
+              ((bound-and-true-p agent-shell--state)))
+    (agent-shell--update-fragment
+     :state agent-shell--state
+     :namespace-id "scooter"
+     :block-id "expired-accounts"
+     :label-left "Linked accounts"
+     :body (scooter-connections-note rows)
+     :expanded t
+     :navigation 'never
+     :above-last-prompt t)
+    (let ((inhibit-read-only t)
+          (buffer-undo-list t))
+      (scooter-connections-buttonize server rows (point-min) (point-max)))))
+
+(defun scooter-agent-shell--check-accounts (&rest _)
+  "Once this shell's conversation is known, look for expired linked accounts."
+  (when (and scooter-agent-shell-note-expired-accounts
+             (not scooter-agent-shell--accounts-checked))
+    (when-let* ((conv (scooter-agent-shell-conversation)))
+      (setq scooter-agent-shell--accounts-checked t)
+      (let ((buf (current-buffer)))
+        (run-with-idle-timer
+         1 nil (lambda ()
+                 (when (buffer-live-p buf)
+                   (with-current-buffer buf
+                     (scooter-agent-shell--note-expired (car conv))))))))))
+
+(advice-add 'agent-shell--update-header-and-mode-line :after #'scooter-agent-shell--check-accounts)
+
+;;;; Answering permission requests together
+
+(defconst scooter-agent-shell--answer-kinds
+  '(("allow_always" . "Allow for its time")
+    ("allow_once" . "Allow once")
+    ("reject_once" . "Deny"))
+  "The answers to give every open request, by ACP option kind.
+Scooter's permission asks offer Allow once (when the call can be retried
+once), Allow for the rule's time, in this conversation only, and Deny.")
+
+(defun scooter-agent-shell--open-requests ()
+  "Return this shell's unanswered permission requests, oldest first.
+Each is (TOOL-CALL-ID . TOOL-CALL)."
+  (reverse (seq-filter (lambda (entry) (map-elt (cdr entry) :permission-request-id))
+                       (map-elt agent-shell--state :tool-calls))))
+
+(defun scooter-agent-shell--with-requests ()
+  "Return the live Scooter shells with unanswered permission requests."
+  (seq-filter (lambda (buffer)
+                (with-current-buffer buffer
+                  (and (scooter-agent-shell--server) (scooter-agent-shell--open-requests))))
+              (buffer-list)))
+
+(defun scooter-agent-shell--request-shell ()
+  "Return the Scooter shell to answer requests in.
+That is this one, else the only shell with open requests, else one read."
+  (if (scooter-agent-shell--server)
+      (current-buffer)
+    (pcase (scooter-agent-shell--with-requests)
+      ('() (user-error "Scooter: no shell has open permission requests"))
+      (`(,only) only)
+      (shells (get-buffer (completing-read "Answer requests in: " (mapcar #'buffer-name shells) nil t))))))
+
+(defun scooter-agent-shell-answer-permissions (kind &optional buffer)
+  "Give every open permission request in this Scooter shell the answer KIND.
+KIND is an ACP option kind: \"allow_always\" allows each request for the
+time its card shows, \"allow_once\" lets each blocked call retry once, and
+\"reject_once\" denies them.  A request that doesn't offer KIND stays
+open.  Use it when the agent asks ahead for several things at once.
+Outside a Scooter shell, it picks one with open requests; BUFFER, when
+given, is that shell."
+  (interactive
+   (let* ((buffer (scooter-agent-shell--request-shell))
+          (offered (with-current-buffer buffer
+                     (seq-uniq (mapcan (lambda (entry)
+                                         (mapcar (lambda (a) (map-elt a :kind))
+                                                 (map-elt (cdr entry) :permission-actions)))
+                                       (scooter-agent-shell--open-requests)))))
+          (choices (seq-filter (lambda (c) (member (car c) offered)) scooter-agent-shell--answer-kinds)))
+     (unless choices (user-error "Scooter: no open permission request in %s" buffer))
+     (list (car (rassoc (completing-read "Answer every request: " (mapcar #'cdr choices) nil t)
+                        choices))
+           buffer)))
+  (with-current-buffer (or buffer (current-buffer))
+    (unless (scooter-agent-shell--server) (user-error "Scooter: not a Scooter shell"))
+    (let* ((state agent-shell--state)
+           (label (or (cdr (assoc kind scooter-agent-shell--answer-kinds)) kind))
+           (open (scooter-agent-shell--open-requests))
+           (answers (delq nil (mapcar (lambda (entry)
+                                        (when-let* ((action (seq-find (lambda (a) (equal (map-elt a :kind) kind))
+                                                                      (map-elt (cdr entry) :permission-actions))))
+                                          (list (car entry) (cdr entry) action)))
+                                      open))))
+      (cond
+       ((null answers) (user-error "Scooter: no open request offers %s" label))
+       ((not (y-or-n-p (format "%s for %d request%s:\n%s\n? " label (length answers)
+                               (if (cdr answers) "s" "")
+                               (mapconcat (lambda (a) (concat "  " (or (map-elt (nth 1 a) :title) (car a))))
+                                          answers "\n"))))
+        nil)
+       (t
+        (pcase-dolist (`(,id ,call ,action) answers)
+          (agent-shell--send-permission-response
+           :client (map-elt state :client)
+           :request-id (map-elt call :permission-request-id)
+           :option-id (map-elt action :option-id)
+           :state state
+           :tool-call-id id))
+        (let ((left (- (length open) (length answers))))
+          (message "Scooter: %s for %d request%s%s" label (length answers) (if (cdr answers) "s" "")
+                   (if (> left 0) (format "; %d still open" left) ""))))))))
+
+(defun scooter-agent-shell--note-requests (&rest _)
+  "Say how to answer them together when several requests are open."
+  (when-let* ((n (length (scooter-agent-shell--open-requests)))
+              ((> n 1)))
+    (message "Scooter: %d requests open; %s answers them all" n
+             (substitute-command-keys "\\[scooter-agent-shell-answer-permissions]"))))
+
+(defun scooter-agent-shell--watch-requests ()
+  "Point out the bulk answer when requests pile up in a Scooter shell."
+  (when (scooter-agent-shell--server)
+    (agent-shell-subscribe-to :shell-buffer (current-buffer) :event 'permission-request
+                              :on-event #'scooter-agent-shell--note-requests)))
+
+(add-hook 'agent-shell-mode-hook #'scooter-agent-shell--watch-requests)
 
 ;;;; Sandbox files
 
@@ -352,13 +580,17 @@ In a remote conversation that is its Tramp name; else PATH itself."
     (when (overlay-get ov 'scooter-path) (delete-overlay ov))))
 
 (defvar-keymap scooter-agent-shell-files-mode-map
-  :doc "Keys for the sandbox's files in a Scooter shell.
+  :doc "Keys in a Scooter shell: its sandbox's files and open requests.
 Rebind them here, e.g. (keymap-set scooter-agent-shell-files-mode-map
 \"C-c f\" #\\='scooter-agent-shell-find-file)."
+  ;; y, as agent-shell's allow key; C-c C-a is comint's.
+  "C-c C-y" #'scooter-agent-shell-answer-permissions
   "<remap> <find-file>" #'scooter-agent-shell-find-file
   "C-c C-f" #'scooter-agent-shell-find-file
   ;; C-c C-d is comint's send-EOF; C-c C-j echoes C-x C-j, `dired-jump'.
-  "C-c C-j" #'scooter-agent-shell-dired)
+  "C-c C-j" #'scooter-agent-shell-dired
+  ;; i for info, as in `scooter-command-map'; C-c C-a is comint's.
+  "C-c C-i" #'scooter-session)
 
 (define-minor-mode scooter-agent-shell-files-mode
   "Open a Scooter shell's sandbox files.
@@ -380,6 +612,19 @@ line they name.
     (scooter-agent-shell-files-mode 1)))
 
 (add-hook 'agent-shell-mode-hook #'scooter-agent-shell--enable-files)
+
+(defcustom scooter-agent-shell-diagrams t
+  "Non-nil gives diagrams in Scooter shells a button that draws them.
+See `scooter-diagram-shell-mode'."
+  :type 'boolean
+  :group 'scooter)
+
+(defun scooter-agent-shell--enable-diagrams ()
+  "Turn on `scooter-diagram-shell-mode' in Scooter shells."
+  (when (and scooter-agent-shell-diagrams (scooter-agent-shell--server))
+    (scooter-diagram-shell-mode 1)))
+
+(add-hook 'agent-shell-mode-hook #'scooter-agent-shell--enable-diagrams)
 
 ;;;###autoload
 (defun scooter-agent-shell-register ()
