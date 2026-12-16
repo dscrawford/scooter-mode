@@ -229,12 +229,12 @@ Work  5 cards
     ● Write docs
       You · 2h ago
     ● Fix login HIGH dotfiles
-      PR #4 open, CI green · Agent · 5m ago · Blocked by 1
-  In progress (1)
+      PR #4 open, CI green · Agent · 5m ago · Blocked by 1 · Gates 1 · Approve: Sign-off
+  In progress (1) ◆2
     ! Kanban in Emacs URGENT
-      No status yet
+      No status yet · Gates 1
   Done (1)
-  Tags and skills (1, 1)
+  Tags, skills and gates (1, 1, 2)
 ```
 
 Each stage lists its cards in board order: status icon, title, High or
@@ -267,12 +267,12 @@ them doesn't open a tab for each.
   since its card leaves the board when its first run ends), `a` put an
   existing conversation there, `u` take it off the board, `#` tags (new
   names make tags), `P` priority, `e` description, `x`/`X` add or remove a
-  blocker. A move to another stage tells the agent, as the web UI does
+  blocker, `A` approve or reject a gate. A move to another stage tells the agent, as the web UI does
   (`scooter-kanban-announce-moves`).
 - The list's conversation keys work on cards too: `s` star, `t` retitle,
   `k` stop, `z` suspend, `C-c C-b` sandbox, `v` web services, `l` links,
   `G` grants, `b` browser, `w` copy URL.
-- Boards: `N` new, `R` rename, `D` delete; `E` edits the stages, tags and
+- Boards: `N` new, `R` rename, `D` delete; `E` edits the stages, tags, gates and
   skills of the board at point. `?` lists everything.
 
 After each server's boards come its **Skills**, your personal skills
@@ -317,6 +317,42 @@ no way to write hooks, so Emacs only lists and toggles them. Changes apply
 to conversations started afterwards.
 - `C-c s M` (`scooter-kanban-file`) puts the current shell's conversation
   on a board.
+
+#### Gates
+
+A board's **gates** are checks a card passes as its agent moves it out of
+a stage (`leave`) or into one (`enter`): a `prompt` gate the agent carries
+out and answers (run the tests, say), optionally following one of the
+board's skills, and an `approval` gate you grant. They are listed under
+*Tags, skills and gates* with their stage, kind, skill and whether you or an
+agent (`kanban_set_gate`) added them; `TAB` unfolds a gate's prompt. A
+stage with gates shows `◆N`, and a card shows `Gates N` for the gates its
+next move owes and `Approve: …` when its agent waits on your approval.
+Unfolding the card shows each gate's answer: passed or failed by the agent,
+waiting for you, approved or rejected by you, with the note.
+
+`E g` writes a new gate on the stage at point and `e` on a gate (or `E G`)
+edits it, as a file like a skill, its prompt as the body:
+
+```
+---
+name: Unit tests
+stage: In progress
+direction: leave
+kind: prompt
+skill: Repos
+---
+
+Run `just ci`; it passes when CI is green.
+```
+
+`E {`/`E }` reorder gates (they are met in order) and `E X` deletes one; a
+deleted stage takes its gates with it. `A` approves or rejects an approval
+gate on the card at point, with a comment for the agent. Your own moves are
+never gated, as on the web; but `>`, `<` or `m` past a prompt gate first
+asks whether the card's agent should make the move, carrying out the gates
+on the way (`a`), or you move it anyway (`m`). A server refusal, such as a
+gate without a prompt, shows the server's reason.
 
 The buffer follows `/conversations/events`, and redraws when a change
 arrives while it is in view (or as soon as it comes back into view).
