@@ -1527,3 +1527,14 @@ profile.  `scooter-auth-browsers' holds just this Chromium."
             (should-not (string-match-p "bob@x\\.com" (funcall text)))
             (should (string-match-p "alice@x\\.com" (funcall text))))
         (kill-buffer "*scooter-admin: home*")))))
+
+(ert-deftest scooter-test-mcp-servers-against-fake-server ()
+  ;; Through curl: a contrib that's off says so, and a 400 shows mcpservers' detail.
+  (require 'scooter-mcp)
+  (scooter-test-with-fake-server url
+    (let ((scooter-servers `((home :url ,url))))
+      (should (equal (scooter-mcp--get 'home "servers") (scooter-mcp-off-message 'home)))
+      (should (equal (alist-get 'spec (car (scooter-mcp--get 'home "catalog"))) "mcp-server-fetch"))
+      (let ((err (should-error (scooter-mcp-request 'home "POST" "servers" '((kind . "cargo")))
+                               :type 'user-error)))
+        (should (equal (cadr err) "kind must be one of npm, pypi, nixpkgs"))))))

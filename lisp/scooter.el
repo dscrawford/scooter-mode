@@ -37,6 +37,7 @@
 (autoload 'scooter-kanban-file "scooter-kanban" nil t)
 (autoload 'scooter-admin "scooter-admin" nil t)
 (autoload 'scooter-about "scooter-version" nil t)
+(autoload 'scooter-mcp-servers "scooter-mcp" nil t)
 
 (declare-function agent-shell-start "agent-shell")
 
@@ -170,6 +171,7 @@ With nothing cached, asks the current server once, never signing in."
   [["Conversations"
     ("l" "List" scooter-list)
     ("K" "Kanban boards" scooter-kanban)
+    ("m" "MCP servers" scooter-mcp-servers)
     ("o" "Open" scooter-open)
     ("c" "New" scooter-new)
     ("1" "New one-shot" scooter-new-oneshot)
@@ -204,6 +206,7 @@ With nothing cached, asks the current server once, never signing in."
   "l" #'scooter-list
   "K" #'scooter-kanban
   "M" #'scooter-kanban-file
+  "m" #'scooter-mcp-servers
   "o" #'scooter-open
   "c" #'scooter-new
   "1" #'scooter-new-oneshot
