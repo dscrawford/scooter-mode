@@ -16,6 +16,7 @@ compile:
 deps:
     ok=0; for f in lisp/*.el; do emacs -Q --batch -L lisp -l test/check-deps.el "$f" || ok=1; done; exit $ok
     ok=0; for f in lisp/*.el; do emacs -Q --batch -L lisp -l test/check-commands.el "$f" || ok=1; done; exit $ok
+    emacs -Q --batch -l test/check-bound.el lisp/*.el
 
 # Every test/*-test.el; scooter-test.el goes first, since the others use its helpers.
 tests := "test/scooter-test.el " + `ls test/*-test.el | grep -vx test/scooter-test.el | tr '\n' ' '`

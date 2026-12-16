@@ -193,10 +193,12 @@ With nothing cached, asks the current server once, never signing in."
     ("L" "Log in" scooter-auth-login)
     ("B" "Browser sign-in" scooter-auth-browser-login)
     ("C" "Set cookie" scooter-auth-set-cookie)
+    ("y" "Set API key" scooter-auth-set-api-key)
     ("P" "Personal API keys" scooter-api-keys)
     ("n" "Linked accounts" scooter-connections)
     ("F" "Forget credentials" scooter-auth-forget)
-    ("v" "Versions" scooter-about)]
+    ("v" "Versions" scooter-about)
+    ("I" "Install the scooter binary" scooter-install)]
    ["Admin"
     :if scooter-admin-available-p
     ("A" "Roles and members" scooter-admin)]])
