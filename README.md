@@ -47,6 +47,20 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
   but never sent shows as "New conversation (draft)". `F` switches to the
   flat table (`scooter-list-view`). When the sign-in can't see which
   folder holds what (an API key), the list shows the table.
+- Models: `=` in the list or board, `C-c s =` anywhere, or agent-shell's
+  `C-c C-v` in a Scooter shell (`scooter-set-model`) picks the
+  conversation's model, as the web picker does. The pick is saved on the
+  conversation at once, with no message sent, so the web UI shows it
+  straight away. The first choice, `Default (claude-…, goose)`, names the
+  model a run really uses when none is picked; the rest are grouped by
+  provider (BYO Claude, GitHub Copilot, Claude Code, goose) with the
+  server's hints, and BYO Claude's models are unavailable, with the reason,
+  while your container is offline. The list's Model column shows a
+  conversation's pick, or the default it runs on, dimmed. `C-u C-c s c`
+  (`scooter-new`) asks for the server and a model from the same picker; a
+  server's `:model` in `scooter-servers` still sets the model for
+  conversations started without a pick, and the list's default column. A server older than the switch route
+  takes the pick with the shell's next message instead.
 - A linked PR or MR shows its state, as the web UI's git icons do: open
   green, draft grey, merged purple, closed red, with the state in its
   tooltip. It shows in the Links column, a row's details, kanban cards and

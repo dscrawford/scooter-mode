@@ -349,6 +349,7 @@
          (scooter-list--saved-folds nil)
          (scooter-whoami--cache (make-hash-table :test #'eq)))
      (cl-letf (((symbol-function 'scooter-list--fetch) (lambda (_) ,convs))
+               ((symbol-function 'scooter-list--fetch-default) #'ignore)
                ((symbol-function 'scooter-list--fetch-folders) (lambda (_) scooter-test--folders))
                ((symbol-function 'scooter-list--start-streams) #'ignore))
        (save-window-excursion

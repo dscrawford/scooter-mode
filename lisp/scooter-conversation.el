@@ -22,8 +22,11 @@
 (require 'scooter-http)
 (require 'scooter-list)
 (require 'scooter-link)
+(require 'scooter-models)
 (require 'scooter-agent-shell)
 (require 'scooter)
+
+(declare-function agent-shell-set-session-model "agent-shell")
 
 (defun scooter-conversation-target (&optional ask)
   "Return (SERVER ID) for the conversation these commands act on.
@@ -115,6 +118,27 @@ with ASK or anywhere else, one read from a server."
       ("make private" (funcall call "PATCH" "/visibility" '((visibility . "private"))))
       ("browse" (browse-url (scooter-server-url server (format "/chat/%s" id))))
       ("files" (browse-url (scooter-server-url server (format "/c/%s/files/" id)))))))
+
+;;;###autoload
+(defun scooter-set-model (server id)
+  "Pick SERVER's conversation ID's model; it is saved with no message sent.
+In a Scooter shell this is the shell's own model picker; elsewhere it
+acts on the row or card at point, or, with a prefix argument, asks."
+  (interactive (scooter-conversation-target current-prefix-arg))
+  (if (and (not current-prefix-arg) (scooter-agent-shell-conversation))
+      (call-interactively #'agent-shell-set-session-model)
+    (let* ((catalog (scooter-models-catalog server id))
+           (current (alist-get 'model (scooter-request server "GET" (scooter-conversation--path id))))
+           (value (or (scooter-models-read catalog (format "Model for %s: " id) current)
+                      (and current
+                           ;; No route clears a pick, so pin what the default resolves to.
+                           (scooter-models-default-value catalog)))))
+      (if (not value)
+          (message "Scooter: %s already uses the default" id)
+        (scooter-models-set server id value)
+        (message "Scooter: %s now uses %s" id (scooter-models-bare value))
+        (when (derived-mode-p 'scooter-list-mode 'scooter-kanban-mode)
+          (revert-buffer))))))
 
 ;;;###autoload
 (defun scooter-sandbox (server id)
