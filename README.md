@@ -406,4 +406,7 @@ This fork's Emacs side (session list and resume, the model picker, images,
 pushes and steering, kanban) needs the bridge from
 [dscrawford/scooter-cli](https://github.com/dscrawford/scooter-cli) branch
 `feat/scooter-mode-bridge`; this flake builds `scooter` from it. Releases of
-chadac-me/scooter-cli, which `scooter-install` downloads, lack those features.
+chadac-me/scooter-cli, which `scooter-install` downloads, lack those features. Scooter's own
+ACP endpoint (`/c/<id>/_scooter/acp`) is made for an editor panel inside the
+web UI (one conversation, cookie sign-in, no images or model option), so the
+bridge keeps translating AG-UI and REST itself.
