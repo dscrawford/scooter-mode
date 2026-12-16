@@ -618,6 +618,123 @@
     (scooter-test--goto "    Sub")
     (should (invisible-p (point)))))
 
+;;; Retention
+
+(ert-deftest scooter-test-retention-labels-and-limits ()
+  (should (equal (mapcar #'scooter-retention-label '(0 1 12 24 72 168 336 720))
+                 '("never" "1 hour" "12 hours" "1 day" "3 days" "1 week" "2 weeks" "30 days")))
+  (should (= (scooter-retention-parse " 2 " "weeks") 336))
+  (should (= (scooter-retention-parse "87600" "hours") 87600))
+  (dolist (bad '(("0" "days") ("1.5" "days") ("" "hours") ("-1" "hours") ("522" "weeks")))
+    (should-error (apply #'scooter-retention-parse bad) :type 'user-error))
+  ;; A custom value sorts among the presets, after Never.
+  (should (equal (mapcar #'car (scooter-retention-choices 72 "Default (30 days)"))
+                 '("Default (30 days)" "Never" "1 day" "3 days" "1 week" "30 days" "Custom…"))))
+
+(ert-deftest scooter-test-retention-warns-in-the-last-tenth-or-day ()
+  (let ((hour 3600000))
+    ;; 30 days: warned from 3 days out.
+    (should-not (scooter-retention-left `(:hours 720 :at ,(* 73 hour)) 0))
+    (should (equal (scooter-retention-left `(:hours 720 :at ,(* 71 hour)) 0) "2d"))
+    ;; 1 day: warned all day, in hours, then "<1h" until the sweep.
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(* 23.5 hour)) 0) "23h"))
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(* 0.5 hour)) 0) "<1h"))
+    (should (equal (scooter-retention-left `(:hours 24 :at ,(- hour)) 0) "<1h"))
+    (should-not (scooter-retention-left '(:hours 24) 0))))
+
+(ert-deftest scooter-test-list-shows-when-conversations-are-deleted ()
+  (let* ((now (* 1000 (float-time)))
+         (scooter-link-icons nil)
+         (scooter-test--folders
+          (list :folders '(((id . "starred") (name . "Starred") (kind . "starred") (locked . t)
+                            (conversationLifetimeHours . 0))
+                           ((id . "f1") (name . "Work") (kind . "user") (position . 1)
+                            (conversationLifetimeHours . 24))
+                           ((id . "f2") (name . "Sub") (kind . "user") (parentId . "f1") (position . 1))
+                           ((id . "f3") (name . "Keep") (kind . "user") (position . 2)
+                            (conversationLifetimeHours . 0)))
+                :placements '((a . "f2") (c . "f3") (s . "starred"))
+                :placed t)))
+    (scooter-test-with-list
+        (list `((id . "a") (title . "Soon") (lastActivityAt . ,(- now (* 2.5 3600000))))
+              `((id . "b") (title . "Later") (lastActivityAt . ,(- now 86400000)))
+              `((id . "c") (title . "Kept") (lastActivityAt . ,(- now 86400000)))
+              `((id . "s") (title . "Starred one") (starred . t) (lastActivityAt . 1)))
+      (puthash 'home '((id . "me") (retention (defaultLifetimeHours . 720))) scooter-whoami--cache)
+      (scooter-list-refresh)
+      (let ((text (buffer-string)))
+        ;; Folder headings name their own policy; Sub inherits Work's.
+        (should (string-match-p "^  Work (0)  ⧗ 1 day\n    Sub (1)\n" text))
+        (should (string-match-p "^  Keep (1)  ∞\n" text))
+        ;; Inside the warning window the Active cell counts down.
+        (should (string-match-p "^● Soon .* ⧗21h$" text))
+        (should (string-match-p "^● Later .* 1d$" text)))
+      (scooter-test--goto "⧗21h")
+      (search-forward "⧗")
+      (should (eq (get-text-property (point) 'font-lock-face) 'scooter-list-expiring))
+      (cl-flet ((cleanup (id) (scooter-list--cleanup 'home (seq-find (lambda (c) (equal (alist-get 'id c) id))
+                                                                       (cdar scooter-list--data)))))
+        (should (string-match-p "\\`[-0-9]+ [0-9:]+ (in 21h), after 1 day idle, Work's policy\\'" (cleanup "a")))
+        (should (eq (get-text-property 0 'font-lock-face (cleanup "a")) 'scooter-list-expiring))
+        (should (string-match-p "\\`[-0-9]+ [0-9:]+, after 30 days idle, the default\\'" (cleanup "b")))
+        (should (equal (cleanup "c") "never, Keep's policy"))
+        (should (equal (cleanup "s") "never, starred")))
+      ;; The expanded row says it too.
+      (scooter-test--goto "Soon")
+      (magit-section-show (magit-current-section))
+      (should (string-match-p "^     cleanup +[-0-9]+ [0-9:]+ (in 21h), after 1 day idle" (buffer-string))))))
+
+(defmacro scooter-test-with-retention (&rest body)
+  "Run BODY in the folder list of the fake server, signed in as a member."
+  (declare (indent 0))
+  `(scooter-test-as "member" url
+     (let ((scooter-list-view 'folders)
+           (scooter-link-icons nil)
+           (scooter-list-folds-file (make-temp-file "scooter-folds"))
+           (scooter-list--folds-loaded t)
+           (scooter-list--saved-folds nil))
+       (cl-letf (((symbol-function 'scooter-list--start-streams) #'ignore))
+         (save-window-excursion
+           (scooter-list 'home)
+           (unwind-protect (progn ,@body)
+             (when (get-buffer "*scooter: home*") (kill-buffer "*scooter: home*"))
+             (ignore-errors (delete-file scooter-list-folds-file))))))))
+
+(defun scooter-test--set-retention (heading &rest answers)
+  "Run `scooter-list-retention' on HEADING, giving ANSWERS to its prompts.
+Return the choices the first prompt offered."
+  (let (offered)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_p table &rest _)
+                 (unless offered (setq offered (all-completions "" table)))
+                 (pop answers)))
+              ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (scooter-test--goto heading)
+      (call-interactively #'scooter-list-retention))
+    offered))
+
+(ert-deftest scooter-test-list-retention-round-trips-the-server ()
+  (scooter-test-with-retention
+    ;; The default comes from /whoami, as the web's "Default (30 days)".
+    (should (equal (scooter-test--set-retention "  Work" "1 week")
+                   '("Default (30 days)" "Never" "1 day" "1 week" "30 days" "Custom…")))
+    (should (string-match-p "^  Work (0)  ⧗ 1 week\n" (buffer-string)))
+    ;; A subfolder falls back to its parent; Custom… takes a number and a unit.
+    (should (equal (car (scooter-test--set-retention "    Sub" "Custom…" "days" "3"))
+                   "Same as Work (1 week)"))
+    (should (string-match-p "^    Sub (0)  ⧗ 3 days\n" (buffer-string)))
+    (should (equal (scooter-test--set-retention "    Sub" "Never")
+                   '("Same as Work (1 week)" "Never" "1 day" "3 days" "1 week" "30 days" "Custom…")))
+    (should (string-match-p "^    Sub (0)  ∞\n" (buffer-string)))
+    ;; Back to the default: the server is sent null and forgets it.
+    (scooter-test--set-retention "  Work" "Default (30 days)")
+    (should (string-match-p "^  Work (0)\n" (buffer-string)))
+    (should-not (alist-get 'conversationLifetimeHours
+                           (scooter-list--folder (plist-get (scooter-list--info 'home) :folders) "f1")))
+    (should-error (scooter-test--set-retention "    Sub" "Custom…" "hours" "0") :type 'user-error)
+    ;; A board is a locked folder: only its service sets its policy.
+    (should-error (scooter-test--set-retention "Roadmap") :type 'user-error)))
+
 (ert-deftest scooter-test-list-toggle-view ()
   (scooter-test-with-folders
     (scooter-list-toggle-view)

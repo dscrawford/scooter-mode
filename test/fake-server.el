@@ -22,7 +22,8 @@
 ;; the conversation "old" answers as a server without that route.
 ;; /folders, /conversations/ID/folder: Starred, a folder Work holding
 ;; Sub, and a kanban board Roadmap (/contrib-api/kanban/boards) with a
-;; stage Doing, kept in memory as the web UI's routes change them.
+;; stage Doing, kept in memory as the web UI's routes change them,
+;; conversationLifetimeHours too; the member's /whoami has a 30-day default.
 ;; Cookie "admin" is an admin and "member" is not: /whoami names their
 ;; roles, and /roles, /users and the role member routes answer the admin
 ;; (adding and removing members for real) and 403 the member.
@@ -332,7 +333,8 @@
         (fake--roles-route conn head json)))
      ((string-match-p "^Cookie: [^=\r\n]+=member\r" head)
       (if (string-match-p "\\`GET /whoami " head)
-          (fake--ok conn '((id . "u2") (email . "dev@x.com") (anonymous . :json-false) (roles . ["reviewers"])))
+          (fake--ok conn '((id . "u2") (email . "dev@x.com") (anonymous . :json-false) (roles . ["reviewers"])
+                           (retention (defaultLifetimeHours . 720))))
         (fake--reply conn "403 Forbidden" "application/json" "{\"error\":\"admins only\"}")))
      ((string-match-p "\\`GET /oauth2/auth " head)
       (fake--reply conn (if (string-match-p "^Cookie: [^=\r\n]+=good\r" head)
