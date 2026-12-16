@@ -29,6 +29,8 @@
 ;; roles, and /roles, /users and the role member routes answer the admin
 ;; (adding and removing members for real) and 403 the member.
 ;; /version.json: $FAKE_SCOOTER_VERSION (default 1.6.0; empty: none).
+;; /conversations/c1/history: a run waiting on two requests, one answered.
+;; POST /conversations/c1/permission/ID: 204 for the open request, else 409.
 
 (require 'cl-lib)
 (require 'json)
@@ -272,6 +274,17 @@
         (setq fake--placements (assoc-delete-all id fake--placements))
         (when folder (push (cons id folder) fake--placements))
         (fake--ok conn `((folderId . ,folder)))))
+     ((string-match-p "\\`GET /conversations/c1/history " head)
+      (fake--reply conn "200 OK" "application/json"
+                   (concat "{\"events\":[{\"type\":\"RUN_FINISHED\",\"outcome\":{\"type\":\"interrupt\",\"interrupts\":["
+                           "{\"id\":\"i1\",\"message\":\"Run kubectl?\",\"metadata\":{\"options\":[{\"optionId\":\"allow\",\"name\":\"Allow\",\"kind\":\"allow_once\"},{\"optionId\":\"deny\",\"name\":\"Deny\",\"kind\":\"reject_once\"}]}},"
+                           "{\"id\":\"i2\",\"message\":\"Push?\"}]}},"
+                           "{\"type\":\"PERMISSION_RESOLVED\",\"toolCallId\":\"i2\",\"optionId\":\"allow\"},"
+                           "{\"type\":\"CONTEXT_USAGE\",\"usedTokens\":50000,\"contextWindow\":200000}]}")))
+     ((string-match-p "\\`POST /conversations/c1/permission/i1 " head)
+      (fake--reply conn "204 No Content" "application/json" ""))
+     ((string-match-p "\\`POST /conversations/c1/permission/" head)
+      (fake--reply conn "409 Conflict" "application/json" "{\"error\":\"no longer awaiting an answer\"}"))
      ((string-match-p "\\`GET /conversations/events" head)
       (fake--reply conn "200 OK" "text/event-stream"
                    "data: {\"kind\":\"upsert\",\"conversation\":{\"id\":\"c1\"}}\n\n"))

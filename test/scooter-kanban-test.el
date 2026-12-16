@@ -70,6 +70,11 @@
      '((requested . "s3")))
     (`("PUT" ,(rx "/contrib-api/kanban/gates/" (+ alnum)))
      nil)
+    (`("GET" "/conversations/c3/history")
+     '((events . (((type . "RUN_FINISHED")
+                   (outcome (type . "interrupt")
+                            (interrupts ((id . "i1") (message . "Run kubectl?"))
+                                        ((id . "i2") (message . "Push?")))))))))
     (`("GET" "/user-skills")
      '((skills . (((id . "u1") (name . "acme-conventions") (description . "Use in acme/app.\nAnd its PRs.")
                    (body . "Run `just ci` before a PR.") (enabled . t))
@@ -134,7 +139,7 @@
       (should (string-match-p "  Done (1)\n" text))
       (scooter-kanban-test--goto "In progress (1)")
       (search-forward "!")
-      (should (equal (get-text-property (match-beginning 0) 'help-echo) "1 waiting on you"))
+      (should (equal (get-text-property (match-beginning 0) 'help-echo) "2 approvals waiting, 1 card"))
       (should (string-match-p "tag    dotfiles  blue" text))
       (should (string-match-p "skill  Repos  board-repos" text)))))
 
@@ -175,6 +180,16 @@
         (goto-char (point-min))
         (search-forward "5 cards  ! ● merged")
         (should (equal (get-text-property (1- (point)) 'help-echo) "1 card with a merged PR, not in Done"))))))
+
+(ert-deftest scooter-kanban-test-details-count-approvals ()
+  (clrhash scooter-session--counts)
+  (scooter-kanban-test-with-board
+    (scooter-kanban-test--goto "Kanban in Emacs")
+    (magit-section-show (magit-current-section))
+    (should (string-match-p "approvals +2 approvals waiting"
+                            (buffer-substring-no-properties (point-min) (point-max))))
+    ;; Read once, until the card changes; idle cards aren't read at all.
+    (should (= (seq-count (lambda (c) (string-suffix-p "/history" (cadr c))) scooter-kanban-test--calls) 1))))
 
 (ert-deftest scooter-kanban-test-done-blockers-dont-block ()
   (scooter-kanban-test-with-board

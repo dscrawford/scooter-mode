@@ -46,6 +46,7 @@
 (require 'scooter-oneshot)
 (require 'scooter-agent-shell)
 (require 'scooter)
+(require 'scooter-session)
 
 (defvar scooter-auth-quiet)
 
@@ -482,21 +483,33 @@ Kanban refuses with JSON {\"detail\": REASON}."
     ("urgent" (propertize "URGENT" 'font-lock-face 'scooter-kanban-urgent))
     ("high" (propertize "HIGH" 'font-lock-face 'scooter-kanban-high))))
 
-(defun scooter-kanban--activity (cards)
-  "Return the status icons CARDS roll up to, or nil when nothing is going on.
+(defun scooter-kanban--waiting-label (cards server)
+  "Describe CARDS waiting on you on SERVER, counting their approvals."
+  (let ((approvals (apply #'+ (mapcar (lambda (card)
+                                        (scooter-session-approval-count server (plist-get card :conv)))
+                                      cards))))
+    (if (> approvals 0)
+        (format "%s, %d card%s" (scooter-session-approvals-summary approvals)
+                (length cards) (if (= (length cards) 1) "" "s"))
+      (format "%d waiting on you" (length cards)))))
+
+(defun scooter-kanban--activity (cards &optional server)
+  "Return the status icons CARDS on SERVER roll up to, or nil when idle.
 One icon each for the cards waiting on you, working and failed, in that
 order, its count in the tooltip: a folded stage or board still shows what
-is happening inside it."
+is happening inside it.  The waiting icon counts approvals too."
   (let ((icons
          (delq nil
                (mapcar (lambda (status)
-                         (let ((n (seq-count (lambda (card)
-                                               (eq (scooter-list-status (plist-get card :conv)) status))
-                                             cards)))
-                           (when (> n 0)
+                         (let ((these (seq-filter (lambda (card)
+                                                    (eq (scooter-list-status (plist-get card :conv)) status))
+                                                  cards)))
+                           (when these
                              (pcase-let ((`(,_ ,icon ,face ,label) (assq status scooter-list--statuses)))
                                (propertize icon 'font-lock-face face
-                                           'help-echo (format "%d %s" n (downcase label)))))))
+                                           'help-echo (if (and server (eq status 'awaiting))
+                                                          (scooter-kanban--waiting-label these server)
+                                                        (format "%d %s" (length these) (downcase label))))))))
                        '(awaiting running failed)))))
     (and icons (string-join icons " "))))
 
@@ -518,7 +531,7 @@ Nil when there are none; the count and the stage are in the tooltip."
 
 (defun scooter-kanban--roll-up (board cards)
   "Return what CARDS on BOARD roll up to in a heading, or nil."
-  (when-let* ((marks (delq nil (list (scooter-kanban--activity cards)
+  (when-let* ((marks (delq nil (list (scooter-kanban--activity cards (plist-get board :server))
                                      (scooter-kanban--merged-not-done board cards)))))
     (string-join marks " ")))
 
@@ -642,6 +655,9 @@ Nil when there are none; the count and the stage are in the tooltip."
       (scooter-list--insert-detail "stage" (scooter-kanban-stage-name board (plist-get card :stage)))
       (scooter-list--insert-detail "priority" (let ((p (alist-get 'priority details)))
                                                 (unless (equal p "none") p)))
+      (scooter-list--insert-detail "approvals"
+                                   (scooter-session-approvals-summary
+                                    (scooter-session-approval-count server (plist-get card :conv))))
       (scooter-kanban--related-line "blocked by" (alist-get 'blocked_by details))
       (scooter-kanban--related-line "blocking" (alist-get 'blocking details))
       (scooter-kanban--insert-gate-results board (alist-get 'gates details))
@@ -684,7 +700,7 @@ Nil when there are none; the count and the stage are in the tooltip."
         (concat "  " (propertize (alist-get 'label stage) 'font-lock-face 'scooter-kanban-stage)
                 (propertize (format " (%d)" (length lane)) 'font-lock-face 'scooter-list-dim)
                 (scooter-kanban--stage-gates-mark board id)
-                (if-let* ((marks (if last (scooter-kanban--activity lane)
+                (if-let* ((marks (if last (scooter-kanban--activity lane (plist-get board :server))
                                    (scooter-kanban--roll-up board lane))))
                     (concat " " marks)
                   "")))
@@ -916,6 +932,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
   "G" #'scooter-grants
   "=" #'scooter-set-model
   "C-c C-b" #'scooter-sandbox
+  "C-c C-i" #'scooter-session
   "g" #'scooter-kanban-refresh
   "I" #'scooter-toggle-link-icons
   "?" #'scooter-kanban-dispatch)
@@ -955,6 +972,7 @@ USER is each server's personal skills and hooks, as (SERVER . PLIST)."
     ("k" "Stop run" scooter-list-cancel)
     ("z" "Suspend" scooter-list-suspend)
     ("C-c C-b" "Sandbox…" scooter-sandbox)
+    ("C-c C-i" "Session and approvals" scooter-session)
     ("v" "Web services" scooter-web-services)
     ("l" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
