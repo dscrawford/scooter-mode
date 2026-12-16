@@ -160,6 +160,15 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
   rows only once the router sends `oneshot`; until then the ones this
   Emacs started or opened are marked. API-key servers can't start
   one-shots: the key API doesn't take the flag.
+- Waiting runs: while a turn waits on a cold sandbox, the shell's header
+  says "◷ Starting…". If setup or the agent stalls, it shows "⚠ Setup
+  stalled" (hover for the server's reason), then "⟳ …, retrying 2/5" while
+  Scooter retries. The turn stays open until a retry gets through or the
+  retries run out. `C-c s W` (`scooter-run-status`) repeats the reason;
+  outside a shell, it reports the latest shell that is waiting. A command
+  that Scooter timed out shows as a failed tool call. A run closed when
+  its conversation moved to another server host ends as stopped, with a
+  note.
 - Auth: `api-key` asks for a key from Scooter's Settings → API keys (or reads
   it from auth-source, host = the server, user = `scooter-api-key`) and saves
   it like a cookie. It needs no auth proxy and lasts until the key expires,
