@@ -19,6 +19,7 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
 (require 'scooter-project)          ; C-x p p and Projectile hooks
 (server-start)                      ; lets the bridge refresh logins
 (keymap-global-set "C-c s" scooter-command-map)
+(scooter-agent-shell-register)      ; each server in agent-shell's picker
 
 (setq scooter-servers
       '((home :url "https://scooter.example.org" :auth api-key)
@@ -34,6 +35,23 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
   `z` suspend, `f` files viewer, `b` browser, `g` refresh, `?` menu.
   Shells are named `Scooter <slug>@<server>`; a new conversation's shell
   takes its slug after the turn in which the agent titles it.
+
+  ```
+  home  https://scooter.example.org  me@x.com · admin  6 conversations
+    Title                    Model              Links          Owner      Active
+  ★ Starred (1)
+  ! Fix login                claude-opus        #12                       12m
+  Folders (1)
+    Work (2)  ⧗ 1 week
+  ● Old spike                (default)                                    ⧗7h
+  ● Release notes            (default)                                    1d
+      Infra (1)
+  ● Bump the cluster         claude-sonnet      !4                        2h
+  Recent (1)
+  ● Answer the Slack questi… (default)          Slack                     5h
+  ↯ One-shot (1)
+  ● ↯ Lint the repo          (default)                                    1m
+  ```
 - The list groups conversations by folder, as the web sidebar does:
   Starred, then a Folders heading with your folders (nested up to three
   deep) and, after them, the kanban boards, then Recent for the unfiled
@@ -80,8 +98,9 @@ on `PATH` (`nix profile install github:chadac-me/scooter-mode` installs it too).
   conversation's pick, or the default it runs on, dimmed. `C-u C-c s c`
   (`scooter-new`) asks for the server and a model from the same picker; a
   server's `:model` in `scooter-servers` still sets the model for
-  conversations started without a pick, and the list's default column. A server older than the switch route
-  takes the pick with the shell's next message instead.
+  conversations started without a pick, and the list's default column.
+  A server older than the switch route takes the pick with the shell's
+  next message instead.
 - A linked PR or MR shows its state, as the web UI's git icons do: open
   green, draft grey, merged purple, closed red, with the state in its
   tooltip and a git icon in place of the source's. It shows in the Links
@@ -285,18 +304,26 @@ use the deployment's credentials, so they don't appear here.
 contrib, the same boards as the web UI's /boards:
 
 ```
-home  https://scooter.example.org  1 board
-Work  5 cards
-  Design (3)
+home  https://scooter.example.org  v1.6.0  me@x.com · admin  1 board
+Work  5 cards  ! ●
+  Design (3) ●
+    ● Triage CI flakes
+      No status yet · Gates 1
     ● Write docs
-      You · 2h ago
+      You · 2h ago · Gates 1
     ● Fix login HIGH dotfiles
       PR #4 open, CI green · Agent · 5m ago · Blocked by 1 · Gates 1 · Approve: Sign-off
-  In progress (1) ◆2
+  In progress (1) ◆2 !
     ! Kanban in Emacs URGENT
       No status yet · Gates 1
   Done (1)
+    ● Shipped
+      No status yet
   Tags, skills and gates (1, 1, 2)
+    tag    dotfiles  blue
+    skill  Repos  board-repos
+    gate   Sign-off  entering In progress  approval  added by you
+    gate   Unit tests  leaving In progress  prompt  follows board-repos  added by an agent
 ```
 
 Each stage lists its cards in board order: status icon, title, High or
@@ -449,10 +476,10 @@ yours to administer says so instead of listing roles.
 `scooter-list` and `scooter-kanban` show each server's Scooter release
 after its URL (`home  https://scooter.example.org  v1.6.0  …`). The
 release comes from the server's `/version.json`, read once a session
-with your sign-in. Servers without chadac-me/scooter#1601 don't publish it, and an API key can't read it,
-so those headings show none. `C-c s v` (`scooter-about`, `v` in
-`C-c s s`) lists scooter-mode's version and the Scooter release it was
-last synced against, what `scooter version` (the bridge) prints, and
+with your sign-in. Servers without chadac-me/scooter#1601 don't publish
+it, and an API key can't read it, so those headings show none. `C-c s v` (`scooter-about`, `v` in
+`C-c s s`) lists scooter-mode's version and the Scooter release and
+commit it was last synced against, what `scooter version` (the bridge) prints, and
 each server's release, linked to its source on GitHub. `g` there reads
 the servers again.
 
@@ -542,6 +569,62 @@ name the programs; `scooter-diagram-mmdc-arguments` passes extra flags, e.g.
 `scooter-agent-shell-diagrams` turns the buttons off. Generated images,
 JPEG from Gemini included, show inline in history and live runs.
 
+### Keys
+
+`C-c s` (`scooter-command-map`):
+
+| Key | Command | | Key | Command |
+|---|---|---|---|---|
+| `s` | menu (`scooter-dispatch`) | | `i` | session and approvals |
+| `l` | conversation list | | `b` | sandbox |
+| `K` | kanban boards | | `a` | answer open permission asks |
+| `M` | put this conversation on a board | | `w` | web services |
+| `m` | MCP servers | | `k` | links |
+| `o` | open a conversation | | `=` | model |
+| `c` | new | | `G` | grants |
+| `1` | new one-shot | | `W` | why the run is waiting |
+| `f` | find file in a sandbox | | `A` | roles (admins) |
+| `r` / `R` | new from / send the region | | `P` | personal API keys |
+| `p` | new from the project | | `n` | linked accounts |
+| `d` | draw the diagram at point | | `v` | versions |
+
+`C-c s s` also has the server commands: `S` default server, `L` log in,
+`B` browser sign-in, `C` set cookie, `y` set API key, `F` forget
+credentials, `I` install the `scooter` binary. Each buffer's `?` lists its
+own keys. `just ci` fails when a command has neither a key nor a menu entry
+(`test/check-bound.el`).
+
+### Options
+
+Besides the ones above, `M-x customize-group RET scooter`:
+
+- `scooter-acp-command`: the bridge command (`("scooter" "acp")`);
+  `scooter-install-binary` (`ask`, `t`, nil) downloads it when missing, from
+  `scooter-install-release-url`.
+- `scooter-acp-replay-turns`: replay only a conversation's last N turns.
+- `scooter-emacsclient-program`, `scooter-curl-program`,
+  `scooter-tramp-ssh-program`, `scooter-tramp-ssh-keygen-program`: the
+  programs used.
+- `scooter-http-timeout`: seconds before a request gives up.
+- `scooter-auth-browser-poll-interval`: seconds between looks at the
+  browser profiles during a sign-in.
+- `scooter-list-min-title-width`: the narrowest Title column.
+- `scooter-kanban-lane-limit`: cards a stage shows before `+`;
+  `scooter-kanban-fold-last-stage` folds each board's last stage;
+  `scooter-kanban-display-action` places a card's chat.
+- `scooter-session-recent-decisions`: answered requests `scooter-session`
+  lists; `scooter-grants-tail-events`: latest events searched for waiting
+  cards (the server caps it at 2000).
+
+### Synced with Scooter
+
+scooter-mode was last synced against Scooter v1.6.0 plus main up to
+[2469e13](https://github.com/chadac-me/scooter/commit/2469e131067c93e9ae2c5cd5498d451f9d9d202c)
+(2026-12-15; `scooter-version-synced`, `scooter-version-synced-commit`).
+Left out on purpose, being web-only: themes (#1514, #1364), resizing the
+card panel (#1444) and marimo's Agent panel (#1375). The next sync starts
+from that commit.
+
 ## The `scooter` binary
 
 `scooter acp` (the ACP agent agent-shell talks to) and `scooter tunnel` (the
@@ -553,8 +636,9 @@ the release named by `scooter-install-version` and checks its `SHA256SUMS`.
 This fork's Emacs side (session list and resume, the model picker, images,
 pushes and steering, kanban) needs the bridge from
 [dscrawford/scooter-cli](https://github.com/dscrawford/scooter-cli) branch
-`feat/scooter-mode-bridge`; this flake builds `scooter` from it. Releases of
-chadac-me/scooter-cli, which `scooter-install` downloads, lack those features. Scooter's own
-ACP endpoint (`/c/<id>/_scooter/acp`) is made for an editor panel inside the
-web UI (one conversation, cookie sign-in, no images or model option), so the
-bridge keeps translating AG-UI and REST itself.
+`feat/scooter-mode-bridge`; this flake builds `scooter` from it. Releases
+of chadac-me/scooter-cli, which `scooter-install` (`C-c s s I`) downloads,
+lack those features. Scooter's own ACP endpoint (`/c/<id>/_scooter/acp`)
+is made for an editor panel inside the web UI (one conversation, cookie
+sign-in, no images or model option), so the bridge keeps translating AG-UI
+and REST itself.
