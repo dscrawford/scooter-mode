@@ -6,11 +6,16 @@ import (
 	"testing"
 )
 
+// apply translates evs, leaving out run status updates.
 func apply(tr *translator, evs ...aguiEvent) []update {
 	var out []update
 	for _, ev := range evs {
-		u, _ := tr.apply(ev)
-		out = append(out, u...)
+		us, _ := tr.apply(ev)
+		for _, u := range us {
+			if u["sessionUpdate"] != "scooter_run_status" {
+				out = append(out, u)
+			}
+		}
 	}
 	return out
 }

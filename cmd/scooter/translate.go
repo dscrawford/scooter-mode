@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -20,6 +22,7 @@ type aguiEvent struct {
 	Source       string          `json:"source"`
 	Text         string          `json:"text"`
 	Cancelled    bool            `json:"cancelled"`
+	Interrupted  bool            `json:"interrupted"`
 	RunID        string          `json:"runId"`
 	Sender       string          `json:"sender"`
 	Attempt      int             `json:"attempt"`
@@ -77,7 +80,19 @@ const (
 	sigInterrupt
 	sigQueue
 	sigResolved
+	sigRetrying
 )
+
+// retryableCodes are the RUN_ERROR codes Scooter retries itself, so the
+// error is a stall the turn may yet get past.
+var retryableCodes = map[string]string{
+	"setup_timeout":       "Setup stalled",
+	"no_activity_timeout": "The agent stalled",
+	"agent_process_died":  "The agent exited",
+}
+
+// timedOut matches a shell command Scooter timed out or never started.
+var timedOut = regexp.MustCompile(`command timed out after \d+s and was terminated|the command never started: `)
 
 // translator folds AG-UI events into ACP updates, tracking per-message state.
 type translator struct {
@@ -88,13 +103,55 @@ type translator struct {
 	comments  map[string]*commentFilter
 	// Off during our prompt: the client already shows its text.
 	echoUser bool
+	// status is the run state last sent as scooter_run_status.
+	status string
+	// lastError is the last RUN_ERROR's code, which RUN_RETRYING lacks.
+	lastError string
 }
 
 func newTranslator() *translator {
 	return &translator{roles: map[string]string{}, toolArgs: map[string]*strings.Builder{}, toolNames: map[string]string{}, toolInput: map[string]any{}, comments: map[string]*commentFilter{}, echoUser: true}
 }
 
+// apply translates ev, adding a scooter_run_status update when the run's
+// state changes.
 func (t *translator) apply(ev aguiEvent) ([]update, turnSignal) {
+	updates, sig := t.translate(ev)
+	status, extra := t.status, map[string]any{}
+	switch ev.Type {
+	case "RUN_STARTED":
+		if !strings.HasPrefix(ev.RunID, "ext-") {
+			status = "starting"
+		}
+	case "RUN_FINISHED":
+		status = ""
+	case "RUN_ERROR":
+		status = ""
+		if label, ok := retryableCodes[ev.Code]; ok {
+			status, extra = "stalled", map[string]any{"label": label, "message": ev.Message}
+		}
+	case "RUN_RETRYING":
+		status, extra = "retrying", map[string]any{"attempt": ev.Attempt, "max": ev.Max, "code": t.lastError}
+	case "TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT", "TOOL_CALL_START":
+		if t.roles[ev.MessageID] != "user" {
+			status = ""
+		}
+	}
+	if ev.Type == "RUN_ERROR" {
+		t.lastError = ev.Code
+	}
+	if status != t.status || len(extra) > 0 {
+		t.status = status
+		u := update{"sessionUpdate": "scooter_run_status", "status": status}
+		for k, v := range extra {
+			u[k] = v
+		}
+		updates = append(updates, u)
+	}
+	return updates, sig
+}
+
+func (t *translator) translate(ev aguiEvent) ([]update, turnSignal) {
 	switch ev.Type {
 	case "RUN_STARTED":
 		return nil, sigRunStarted
@@ -102,8 +159,15 @@ func (t *translator) apply(ev aguiEvent) ([]update, turnSignal) {
 		if ev.Outcome != nil && ev.Outcome.Type == "interrupt" {
 			return nil, sigInterrupt
 		}
+		if ev.Interrupted {
+			return []update{textChunk("agent_message_chunk", "\n\n> **Stopped:** the run's server changed hands mid-run, so it was closed unfinished. Send a message to continue.\n\n")}, sigRunEnded
+		}
 		return nil, sigRunEnded
 	case "RUN_ERROR":
+		if label, ok := retryableCodes[ev.Code]; ok {
+			// Scooter retries these; the web UI shows "retrying" over them.
+			return []update{textChunk("agent_message_chunk", "\n\n> **"+label+":** "+ev.Message+"\n\n")}, sigRunError
+		}
 		return []update{textChunk("agent_message_chunk", "\n\n**Run failed:** "+ev.Message+"\n")}, sigRunError
 	case "QUEUE_UPDATED":
 		return nil, sigQueue
@@ -135,11 +199,8 @@ func (t *translator) apply(ev aguiEvent) ([]update, turnSignal) {
 		}
 		return []update{textChunk("agent_message_chunk", "\n\n> **"+who+":** "+strings.ReplaceAll(ev.Text, "\n", "\n> ")+"\n\n")}, sigNone
 	case "RUN_RETRYING":
-		code := ev.Code
-		if code == "" {
-			code = "error"
-		}
-		return []update{textChunk("agent_thought_chunk", fmt.Sprintf("\n[retrying %d/%d after %s]\n", ev.Attempt, ev.Max, code))}, sigNone
+		code := cmp.Or(ev.Code, t.lastError, "error")
+		return []update{textChunk("agent_thought_chunk", fmt.Sprintf("\n[retrying %d/%d after %s]\n", ev.Attempt, ev.Max, code))}, sigRetrying
 	case "CONTEXT_USAGE":
 		if ev.Window <= 0 {
 			return nil, sigNone
@@ -178,10 +239,14 @@ func (t *translator) apply(ev aguiEvent) ([]update, turnSignal) {
 	case "TOOL_CALL_RESULT":
 		notices := serviceNotices(t.toolInput[ev.ToolCallID])
 		delete(t.toolInput, ev.ToolCallID)
+		status := "completed"
+		if timedOut.MatchString(ev.Content) {
+			status = "failed"
+		}
 		return append([]update{{
 			"sessionUpdate": "tool_call_update",
 			"toolCallId":    ev.ToolCallID,
-			"status":        "completed",
+			"status":        status,
 			"content":       resultContent(ev.Content),
 		}}, notices...), sigNone
 	case "MESSAGE_IMAGES":

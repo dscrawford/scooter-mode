@@ -181,7 +181,8 @@ With nothing cached, asks the current server once, never signing in."
     ("k" "Links" scooter-links)
     ("G" "Grants and approvals" scooter-grants)
     ("=" "Model" scooter-set-model)
-    ("M" "Put on a board" scooter-kanban-file)]
+    ("M" "Put on a board" scooter-kanban-file)
+    ("W" "Why it's waiting" scooter-run-status)]
    ["From here"
     ("r" "New from region" scooter-new-from-region)
     ("R" "Send region" scooter-send-region)
@@ -226,7 +227,8 @@ With nothing cached, asks the current server once, never signing in."
   "P" #'scooter-api-keys
   "n" #'scooter-connections
   "v" #'scooter-about
-  "G" #'scooter-grants)
+  "G" #'scooter-grants
+  "W" #'scooter-run-status)
 
 (provide 'scooter)
 ;;; scooter.el ends here
