@@ -1,9 +1,6 @@
 ;;; check-bound.el --- Fail on commands no key or menu reaches  -*- lexical-binding: t; -*-
 
 ;; Usage: emacs -Q --batch -l test/check-bound.el lisp/*.el
-;; Every command defined in lisp/ needs a key or a transient suffix, so
-;; it shows in a `?' menu.  Modes and the few commands reached another
-;; way are listed in `check-bound-exempt' with how they are reached.
 
 (require 'cl-lib)
 
@@ -40,7 +37,6 @@
     (with-temp-buffer
       (insert-file-contents file)
       (goto-char (point-min))
-      ;; As check-commands.el: keys, then transient suffixes.
       (while (re-search-forward (concat "\"[^\"\n]*\")? +#'\\(scooter-[[:alnum:]-]+\\)"
                                         "\\|^ *(\"[^\"]+\" \"[^\"]*\" \\(scooter-[[:alnum:]-]+\\)")
                                 nil t)
