@@ -107,7 +107,7 @@ the warnings shown, oldest first."
                 (scooter-about)
                 (with-current-buffer "*scooter-about*"
                   (let ((text (buffer-string)))
-                    (should (string-match-p "^  scooter-mode  0\\.1\\.0 (synced against Scooter 1\\.6\\.0)$" text))
+                    (should (string-match-p "^  scooter-mode  0\\.1\\.0 (synced against Scooter 1\\.6\\.0, main 2469e13)$" text))
                     (should (string-match-p "^  bridge        v0\\.3\\.1$" text))
                     (should (string-match-p
                              "^  home   v1\\.8\\.0  (newer than scooter-mode knows)  https://github\\.com/chadac-me/scooter/tree/v1\\.8\\.0$"

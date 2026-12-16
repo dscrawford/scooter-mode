@@ -25,6 +25,11 @@
 (defconst scooter-version-synced "1.6.0"
   "The Scooter release scooter-mode was last synced against.")
 
+(defconst scooter-version-synced-commit "2469e131067c93e9ae2c5cd5498d451f9d9d202c"
+  "The chadac-me/scooter main commit scooter-mode was last synced against.
+It is past `scooter-version-synced': one-shot conversations (#1600) and
+/version.json (#1601) landed after that release.")
+
 (defconst scooter-version-repo "https://github.com/chadac-me/scooter"
   "Scooter's source repository.")
 
@@ -144,8 +149,13 @@ SYNCED defaults to `scooter-version-synced'.  Patch releases never count."
 (defun scooter-about--insert (servers bridge)
   "Insert the about report for SERVERS, with BRIDGE the bridge's version."
   (insert (propertize "Scooter versions" 'face 'bold) "\n\n")
-  (insert (format "  scooter-mode  %s (synced against Scooter %s)\n"
+  (insert (format "  scooter-mode  %s (synced against Scooter %s, main "
                   scooter-version-package scooter-version-synced))
+  (let ((url (concat scooter-version-repo "/commit/" scooter-version-synced-commit)))
+    (insert-text-button (substring scooter-version-synced-commit 0 7)
+                        'action (lambda (_) (browse-url url))
+                        'follow-link t 'help-echo url))
+  (insert ")\n")
   (insert (format "  bridge        %s\n" (or bridge "not installed")))
   (insert "  changelog     ")
   (scooter-about--insert-link scooter-version-changelog)
